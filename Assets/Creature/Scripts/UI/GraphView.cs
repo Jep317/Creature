@@ -264,6 +264,7 @@ namespace Creature.UI
         public void Update()
         {
             if (!IsOpen) return;
+            HandleDeleteKey();
             FlushPendingRebuild();
             foreach (var (b, id) in tabButtons)
                 b.style.backgroundColor = id == current ? HudView.Accent : ButtonBg;

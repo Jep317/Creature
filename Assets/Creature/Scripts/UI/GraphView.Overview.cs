@@ -403,6 +403,7 @@ namespace Creature.UI
                 if (e.button != 0) return;
                 e.StopPropagation();
                 selectedBlock = ob.Id;
+                showBank = false;
                 selectedLink = null;
                 BuildInspector();
                 if (box.WorldToLocal(e.position).y > BHead) return;
@@ -518,6 +519,7 @@ namespace Creature.UI
                     if (d == null) { Show("Câble refusé, rien n'a changé : " + err); return; }
                     selectedLink = d;
                     selectedBlock = null;
+                    showBank = false;
                     Show("Câble créé : " + KindLabel(d.target == BrainRuntime.MotorId ? "motor" : d.type).ToLowerInvariant() + ". Il agit dès le pas suivant.");
                     sim.ApplyEdit(true);
                 });
@@ -1036,6 +1038,13 @@ namespace Creature.UI
         void BuildFilterBar(VisualElement bar)
         {
             bar.Clear();
+            var add = HudView.Btn("+ Comportement", OpenBank);
+            add.style.height = 20; add.style.fontSize = 11;
+            add.style.backgroundColor = HudView.Accent;
+            add.tooltip = "Banque de comportements : en ajouter un à ce cerveau";
+            bar.Add(add);
+            var gap = new VisualElement(); gap.style.width = 12;
+            bar.Add(gap);
             for (int i = 0; i < FilterKeys.Length; i++)
             {
                 string k = FilterKeys[i];

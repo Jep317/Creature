@@ -10,6 +10,7 @@ namespace Creature.UI
     public sealed partial class GraphView
     {
         LinkData selectedLink;
+        bool showBank;   // vue générale : l'inspecteur montre la banque de comportements
 
         void BuildInspector()
         {
@@ -17,7 +18,8 @@ namespace Creature.UI
             inspectorUpdaters.Clear();
             if (current == "")
             {
-                if (selectedLink != null) BuildLinkInspector(selectedLink);
+                if (showBank) BuildBankInspector();
+                else if (selectedLink != null) BuildLinkInspector(selectedLink);
                 else if (selectedBlock != null) BuildBlockInspector(selectedBlock);
                 else BuildCompositionInspector();
                 return;
@@ -305,6 +307,77 @@ namespace Creature.UI
             row.Add(t);
         }
 
+        // ---------- Banque de comportements ----------
+
+        void OpenBank()
+        {
+            showBank = true;
+            selectedBlock = null;
+            selectedLink = null;
+            BuildInspector();
+        }
+
+        void BuildBankInspector()
+        {
+            Title("Banque de comportements");
+            Note("Clique sur « Ajouter » pour placer un comportement dans ce cerveau. Un même comportement peut être ajouté plusieurs fois. Pour en retirer un : clic sur son bloc puis Suppr.");
+            ButtonRow(Small("Fermer la banque", () => { showBank = false; BuildInspector(); }),
+                      Small("+ Comportement vide", () => { showBank = false; CreateBehavior(); }));
+            foreach (var d in Library.Behaviors)
+            {
+                int count = 0;
+                foreach (var r in sim.Brain.Behaviors) if (r.Data.id == d.id) count++;
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.marginTop = 6;
+                row.style.paddingLeft = 6;
+                row.style.borderLeftWidth = 4;
+                row.style.borderLeftColor = Visuals.Hex(d.color, HudView.Accent);
+                var name = HudView.Text((d.name ?? d.id) + (count > 0 ? "  ×" + count : ""), 12, true);
+                name.style.flexGrow = 1;
+                name.style.whiteSpace = WhiteSpace.Normal;
+                row.Add(name);
+                string id = d.id;
+                row.Add(Small("Ajouter", () =>
+                {
+                    var inst = sim.Brain.AddBehavior(id);
+                    if (inst == null) { Show("Impossible d'ajouter " + id + "."); return; }
+                    Show((d.name ?? id) + " ajouté au cerveau.");
+                    sim.NotifyBrainChanged();
+                }));
+                inspector.Add(row);
+                if (!string.IsNullOrEmpty(d.description)) Note(d.description);
+            }
+        }
+
+        /// <summary>Retire un comportement du cerveau (il reste dans la banque), avec ses câbles.</summary>
+        void RemoveBlock(string instance)
+        {
+            var b = sim.Brain.Find(instance);
+            if (b == null) return;
+            string label = b.Name;
+            int links = sim.Brain.RemoveBehavior(instance);
+            selectedBlock = null;
+            Show(label + " retiré du cerveau" + (links > 0 ? $", avec {links} câble(s)" : "") + ". Il reste disponible dans la banque (+ Comportement).");
+            sim.NotifyBrainChanged();
+        }
+
+        /// <summary>Suppr dans la vue générale : retire le bloc ou le câble sélectionné.</summary>
+        void HandleDeleteKey()
+        {
+            if (current != "" || HudView.IsTyping || !InputCompat.DeletePressed()) return;
+            if (selectedLink != null)
+            {
+                GraphEditing.RemoveLink(sim.BrainData, selectedLink);
+                selectedLink = null;
+                Show("Câble supprimé.");
+                sim.ApplyEdit(true);
+            }
+            else if (selectedBlock != null && selectedBlock != BrainRuntime.PerceptionId && selectedBlock != BrainRuntime.MotorId)
+                RemoveBlock(selectedBlock);
+        }
+
         // ---------- Actions sur les comportements ----------
 
         void CreateBehavior()
@@ -428,6 +501,10 @@ namespace Creature.UI
         void BuildCompositionInspector()
         {
             var bd = sim.BrainData;
+            bool empty = bd.behaviors == null || bd.behaviors.Length == 0;
+            if (empty) Title("Cerveau vide");
+            if (empty) Note("Ajoute des comportements depuis la banque, puis relie-les par des câbles.");
+            ButtonRow(Small("+ Ajouter un comportement", OpenBank));
             Title("Pourquoi ce mouvement ?");
             var why = Note("");
             why.style.color = HudView.TextColor;
@@ -584,6 +661,8 @@ namespace Creature.UI
                 Show("");
                 Rebuild();
             }), Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
+            string instId = b.Instance;
+            ButtonRow(Small("Retirer du cerveau (Suppr)", () => RemoveBlock(instId)));
 
             var state = Note("");
             inspectorUpdaters.Add(() =>

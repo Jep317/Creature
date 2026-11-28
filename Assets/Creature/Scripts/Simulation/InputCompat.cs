@@ -57,5 +57,18 @@ namespace Creature.Simulation
             return false;
 #endif
         }
+    
+        /// <summary>Touche Suppr (ou Retour arrière) pressée à cette image.</summary>
+        public static bool DeletePressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var k = Keyboard.current;
+            return k != null && (k.deleteKey.wasPressedThisFrame || k.backspaceKey.wasPressedThisFrame);
+#elif ENABLE_LEGACY_INPUT_MANAGER
+            return Input.GetKeyDown(KeyCode.Delete) || Input.GetKeyDown(KeyCode.Backspace);
+#else
+            return false;
+#endif
+        }
     }
 }

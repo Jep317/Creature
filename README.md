@@ -24,6 +24,11 @@ cerveau et en quittant) dans `Sauvegardes/Cerveaux/<id>.json` ; `_actif.txt` not
 utilisé. « Enregistrer comme modèle » (panneau de droite de la vue générale) ajoute le cerveau
 aux modèles proposés.
 
+Construire un cerveau sur mesure : dans l'onglet Cerveau de la vue générale, « + Comportement »
+(barre du haut de la fenêtre) ouvre la banque de comportements ; « Ajouter » place un bloc.
+Pour retirer un comportement du cerveau : clic sur son bloc puis Suppr (ou « Retirer du cerveau »
+dans l'inspecteur) ; il reste dans la banque. Suppr sur un câble sélectionné le supprime.
+
 ## Architecture (P0a)
 
 - `Scripts/Brain` : noyau C# pur, sans Unity. Graphe de nœuds (perception, condition, logique,
