@@ -324,13 +324,16 @@ namespace Creature.UI
 
             linkList.Clear();
             linkLabels.Clear();
-            if (sim.Brain.Links.Count == 0) linkList.Add(Text("aucun lien", 12, false, DimText));
+            int shown = 0;
             foreach (var l in sim.Brain.Links)
             {
+                if (l.IsMotor) continue; // les câbles vers la couche motrice sont visibles dans la vue cerveau
+                shown++;
                 var lab = Text("", 12);
                 linkLabels.Add((l, lab));
                 linkList.Add(lab);
             }
+            if (shown == 0) linkList.Add(Text("aucun lien", 12, false, DimText));
         }
 
         void CycleRule(string channel)
@@ -344,7 +347,8 @@ namespace Creature.UI
 
         // ---------- Mise à jour à chaque image ----------
 
-        static string LinkTypeText(string t) => t == "suppress" ? "supprime" : t == "modulate" ? "module" : "inhibe";
+        static string LinkTypeText(string t) =>
+            t == "suppress" ? "supprime" : t == "modulate" ? "module" : t == "normal" ? "→" : t == "reset" ? "réinitialise" : "inhibe";
 
         void Update()
         {
@@ -373,7 +377,7 @@ namespace Creature.UI
             foreach (var (l, lab) in linkLabels)
             {
                 var d = l.Data;
-                string src = l.Source != null ? l.Source.Name : d.source;
+                string src = l.Source != null ? l.Source.Name : l.IsPerception ? d.sourceNode : d.source;
                 string tgt = l.Target != null ? l.Target.Name : d.target;
                 lab.text = (l.Active ? "● " : "○ ") + src + " " + LinkTypeText(d.type) + " " + tgt + (l.Error != null ? "  (erreur)" : "");
                 lab.style.color = l.Active ? new Color(1f, 0.75f, 0.35f) : DimText;

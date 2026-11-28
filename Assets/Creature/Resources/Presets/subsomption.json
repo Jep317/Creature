@@ -1,7 +1,7 @@
 {
   "id": "subsomption",
   "name": "Subsomption (Brooks)",
-  "description": "Couches de comportements : chaque couche supérieure supprime le déplacement des couches inférieures quand elle agit (Éviter > Fuir > Se nourrir > Chercher > Errer). Pas d'arbitre : le câblage décide.",
+  "description": "Inspiré de Brooks : les comportements les plus urgents inhibent le déplacement des autres (Éviter > Fuir > Se nourrir > Chercher > Errer), et Fuir impose sa direction de fuite à l'entrée Direction d'Errer (suppression). Pas d'arbitre : le câblage décide.",
   "behaviors": [
     {
       "behavior": "errer",
@@ -37,7 +37,7 @@
   "links": [
     {
       "id": "eviter>fuir",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "eviter",
       "sourceNode": "move",
       "target": "fuir",
@@ -49,7 +49,7 @@
     },
     {
       "id": "eviter>senourrir",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "eviter",
       "sourceNode": "move",
       "target": "senourrir",
@@ -61,7 +61,7 @@
     },
     {
       "id": "eviter>chercher",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "eviter",
       "sourceNode": "move",
       "target": "chercher",
@@ -73,7 +73,7 @@
     },
     {
       "id": "eviter>errer",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "eviter",
       "sourceNode": "move",
       "target": "errer",
@@ -85,7 +85,7 @@
     },
     {
       "id": "fuir>senourrir",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "fuir",
       "sourceNode": "move",
       "target": "senourrir",
@@ -97,7 +97,7 @@
     },
     {
       "id": "fuir>chercher",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "fuir",
       "sourceNode": "move",
       "target": "chercher",
@@ -108,20 +108,8 @@
       "gain": 1.0
     },
     {
-      "id": "fuir>errer",
-      "type": "suppress",
-      "source": "fuir",
-      "sourceNode": "move",
-      "target": "errer",
-      "targetNode": "move",
-      "targetPort": "",
-      "threshold": 0.15,
-      "hold": 0.3,
-      "gain": 1.0
-    },
-    {
       "id": "senourrir>chercher",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "senourrir",
       "sourceNode": "stop",
       "target": "chercher",
@@ -133,7 +121,7 @@
     },
     {
       "id": "senourrir>errer",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "senourrir",
       "sourceNode": "stop",
       "target": "errer",
@@ -145,11 +133,23 @@
     },
     {
       "id": "chercher>errer",
-      "type": "suppress",
+      "type": "inhibit",
       "source": "chercher",
       "sourceNode": "move",
       "target": "errer",
       "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "fuir>errer.direction",
+      "type": "suppress",
+      "source": "fuir",
+      "sourceNode": "out_fuite",
+      "target": "errer",
+      "targetNode": "in_direction",
       "targetPort": "",
       "threshold": 0.15,
       "hold": 0.3,
@@ -172,6 +172,34 @@
     {
       "channel": "eat",
       "rule": "direct"
+    }
+  ],
+  "groups": [
+    {
+      "id": "survie",
+      "name": "Survie",
+      "color": "#C98A1B",
+      "members": [
+        "eviter",
+        "fuir"
+      ]
+    },
+    {
+      "id": "alimentation",
+      "name": "Alimentation",
+      "color": "#4F8A1D",
+      "members": [
+        "chercher",
+        "senourrir"
+      ]
+    },
+    {
+      "id": "exploration",
+      "name": "Exploration",
+      "color": "#1B7FA3",
+      "members": [
+        "errer"
+      ]
     }
   ]
 }

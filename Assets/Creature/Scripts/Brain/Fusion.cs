@@ -66,6 +66,7 @@ namespace Creature.Brain
     {
         public BehaviorRuntime Behavior;
         public NodeRuntime Node;
+        public LinkRuntime Link;      // câble qui porte cette commande vers la couche motrice
         public string Channel;
         public float Weight;          // activation effective
         public float[] Values;        // paramètres de l'action (angle, vitesse...)

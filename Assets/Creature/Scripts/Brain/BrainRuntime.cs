@@ -33,6 +33,14 @@ namespace Creature.Brain
         public float[] ActionValues = new float[0];
         public float RawActivation;
 
+        // Connecteurs (port_in / port_out)
+        public float Strength = -1f;        // intensité publiée (port_out : -1 = activation du comportement)
+        public float InternalValue;         // port_in : valeur de la logique interne (entrée "defaut")
+        public bool ExternalSet;            // port_in : un câble actif fournit la valeur ce pas-ci
+        public bool ExternalSuppressed;     //   ... et c'est une suppression
+        public float ExternalValue, ExternalStrength;
+        public LinkRuntime ExternalBy;      //   ... le câble qui la fournit
+
         public NodeRuntime(NodeData data, NodeDef def, BehaviorRuntime behavior)
         {
             Data = data;
@@ -87,6 +95,9 @@ namespace Creature.Brain
             }
             OutputBlock = BlockState.None;
             OutputMult = 1f;
+            ExternalSet = ExternalSuppressed = false;
+            ExternalValue = ExternalStrength = 0f;
+            ExternalBy = null;
         }
 
         /// <summary>Évaluation d'un nœud action : activation et paramètres de l'intention.</summary>
@@ -109,7 +120,7 @@ namespace Creature.Brain
             if (!Def.IsAction)
             {
                 v *= OutputMult;
-                if (OutputBlock == BlockState.Inhibited) v = 0f;
+                if (OutputBlock == BlockState.Inhibited) { v = 0f; if (Def.IsPortOut) Strength = 0f; }
             }
             Output = v;
             Evaluated = true;
@@ -128,6 +139,9 @@ namespace Creature.Brain
 
         public float ModGain = 1f;
         public BlockState Blocked;
+        public bool ActivationBlocked;   // sortie "Activation" inhibée ce pas-ci
+        public float ExportedActivation; // activation vue par les câbles (pas précédent, 0 si inhibée)
+        public float LastReset = -1f;    // instant du dernier reset reçu
         public float RawActivation;   // activation calculée par le comportement lui-même
         public float Activation;      // activation des actions réellement transmises
         public float Contribution;    // poids dans les commandes motrices finales
@@ -206,6 +220,7 @@ namespace Creature.Brain
         {
             ModGain = 1f;
             Blocked = BlockState.None;
+            ActivationBlocked = false;
             foreach (var n in Nodes)
             {
                 n.PrevOutput = n.Output;
@@ -224,6 +239,12 @@ namespace Creature.Brain
             }
         }
 
+        /// <summary>Reset reçu par un câble : l'état interne des nœuds repart de zéro (le comportement continue de tourner).</summary>
+        public void ResetInternal()
+        {
+            foreach (var n in Nodes) n.Output = n.PrevOutput = n.State0 = 0f;
+        }
+
         public void ResetState()
         {
             foreach (var n in Nodes)
@@ -231,7 +252,7 @@ namespace Creature.Brain
                 n.Output = n.PrevOutput = n.State0 = n.RawActivation = 0f;
                 n.Evaluated = false;
             }
-            RawActivation = Activation = Contribution = 0f;
+            RawActivation = Activation = Contribution = ExportedActivation = 0f;
         }
     }
 
@@ -242,10 +263,16 @@ namespace Creature.Brain
         public BehaviorRuntime Source, Target;
         public NodeRuntime SourceNode, TargetNode;
         public int TargetInput = -1;
-        public float SourceValue;
+        public float SourceValue;       // valeur transportée
+        public float SourceStrength;    // intensité transportée (comparée au seuil)
         public float HoldTimer;
-        public bool Active;
+        public bool Active;             // le câble transporte / agit ce pas-ci
         public string Error;
+        public bool IsMotor;            // vers la couche motrice (Data.targetPort = canal)
+        public bool IsPerception;       // depuis une perception (Data.sourceNode = signal)
+        public bool TargetsActivation;  // inhibition de la sortie "Activation"
+        public bool Above;              // reset : la source était au-dessus du seuil au pas précédent
+        public float LastFire = -10f;   // reset : instant du dernier déclenchement
 
         public LinkRuntime(LinkData d) { Data = d; }
     }
@@ -269,11 +296,19 @@ namespace Creature.Brain
 
         readonly EvalContext ctx = new EvalContext();
 
+        public const string MotorId = "motor";
+        public const string PerceptionId = "perception";
+        public const string ActivationNode = "@activation";
+        /// <summary>Intensité au-dessus de laquelle un câble normal est considéré comme portant un signal.</summary>
+        public const float SignalOn = 0.05f;
+        public float Time => ctx.Time;
+
         public BrainRuntime(BrainData data, Func<string, BehaviorData> library, int seed)
         {
             Data = data;
             Library = library;
             ctx.Rng = new Rng(seed);
+            BrainMigration.Upgrade(data, library);
             Build();
         }
 
@@ -341,6 +376,7 @@ namespace Creature.Brain
                 new BehaviorRef { behavior = behaviorId, instance = inst, gain = 1f, enabled = true }
             };
             Data.behaviors = list.ToArray();
+            BrainMigration.AddMotorLinks(Data, inst, Library(behaviorId));
             Build();
             return Find(inst);
         }
@@ -354,6 +390,9 @@ namespace Creature.Brain
             var links = new List<LinkData>(Data.links ?? new LinkData[0]);
             int removed = links.RemoveAll(l => l.source == instance || l.target == instance);
             Data.links = links.ToArray();
+            if (Data.groups != null)
+                foreach (var g in Data.groups)
+                    if (g != null && g.members != null) g.members = Array.FindAll(g.members, m => m != instance);
             Build();
             return removed;
         }
@@ -365,30 +404,70 @@ namespace Creature.Brain
             foreach (var d in Data.links)
             {
                 if (d == null) continue;
-                var l = new LinkRuntime(d) { Source = Find(d.source), Target = Find(d.target) };
-                if (l.Source == null) l.Error = $"source inconnue : {d.source}";
-                else if (l.Target == null) l.Error = $"cible inconnue : {d.target}";
-                else
-                {
-                    if (!string.IsNullOrEmpty(d.sourceNode))
-                    {
-                        l.SourceNode = l.Source.Node(d.sourceNode);
-                        if (l.SourceNode == null) l.Error = $"nœud source inconnu : {d.sourceNode}";
-                    }
-                    if (!string.IsNullOrEmpty(d.targetNode))
-                    {
-                        l.TargetNode = l.Target.Node(d.targetNode);
-                        if (l.TargetNode == null) l.Error = $"nœud cible inconnu : {d.targetNode}";
-                        else if (!string.IsNullOrEmpty(d.targetPort))
-                        {
-                            l.TargetInput = l.TargetNode.Def.InputIndex(d.targetPort);
-                            if (l.TargetInput < 0) l.Error = $"entrée cible inconnue : {d.targetPort}";
-                        }
-                    }
-                }
+                var l = new LinkRuntime(d);
+                l.Error = Resolve(l);
                 if (l.Error != null) Errors.Add($"lien {d.id} : {l.Error}");
                 Links.Add(l);
             }
+        }
+
+        string Resolve(LinkRuntime l)
+        {
+            var d = l.Data;
+            string type = d.type ?? "";
+            if (type != "normal" && type != "inhibit" && type != "suppress" && type != "reset" && type != "modulate")
+                return $"type inconnu : {d.type}";
+
+            // Source
+            if (d.source == PerceptionId)
+            {
+                l.IsPerception = true;
+                if (string.IsNullOrEmpty(d.sourceNode)) return "perception sans signal";
+            }
+            else
+            {
+                l.Source = Find(d.source);
+                if (l.Source == null) return $"source inconnue : {d.source}";
+                if (!string.IsNullOrEmpty(d.sourceNode))
+                {
+                    l.SourceNode = l.Source.Node(d.sourceNode);
+                    if (l.SourceNode == null) return $"nœud source inconnu : {d.sourceNode}";
+                }
+            }
+
+            // Couche motrice
+            if (d.target == MotorId)
+            {
+                l.IsMotor = true;
+                if (type != "normal") return "seul un câble normal peut aller à la couche motrice";
+                if (l.SourceNode == null || !l.SourceNode.Def.IsAction) return "la couche motrice reçoit une sortie de commande (nœud action)";
+                if (ChannelDef.Get(d.targetPort) == null) return $"canal moteur inconnu : {d.targetPort}";
+                if (l.SourceNode.Def.Channel != d.targetPort) return $"commande {l.SourceNode.Def.Channel} branchée sur le canal {d.targetPort}";
+                return null;
+            }
+
+            l.Target = Find(d.target);
+            if (l.Target == null) return $"cible inconnue : {d.target}";
+            if (d.targetNode == ActivationNode)
+            {
+                if (type != "inhibit" && type != "modulate") return "la sortie Activation ne peut être qu'inhibée ou modulée";
+                l.TargetsActivation = true;
+                return null;
+            }
+            if (!string.IsNullOrEmpty(d.targetNode))
+            {
+                l.TargetNode = l.Target.Node(d.targetNode);
+                if (l.TargetNode == null) return $"nœud cible inconnu : {d.targetNode}";
+                if (!string.IsNullOrEmpty(d.targetPort))
+                {
+                    l.TargetInput = l.TargetNode.Def.InputIndex(d.targetPort);
+                    if (l.TargetInput < 0) return $"entrée cible inconnue : {d.targetPort}";
+                }
+            }
+            if (type == "normal" && (l.TargetNode == null || !l.TargetNode.Def.IsPortIn || l.TargetInput >= 0))
+                return "un câble normal arrive sur un connecteur d'entrée du comportement";
+            if (type == "reset" && l.TargetNode != null) return "un reset vise le comportement entier";
+            return null;
         }
 
         public void ResetState(int seed)
@@ -409,31 +488,36 @@ namespace Creature.Brain
 
             foreach (var b in Behaviors) b.BeginStep();
 
-            // 1. Liens : ils lisent l'état du pas précédent (comme des fils avec un petit délai),
+            // 1. Câbles : ils lisent l'état du pas précédent (comme des fils avec un petit délai),
             //    ce qui rend le résultat indépendant de l'ordre des comportements.
             foreach (var l in Links) ApplyLink(l, dt);
 
             // 2. Tous les comportements actifs pensent en parallèle.
             foreach (var b in Behaviors) if (b.Enabled) b.Evaluate(ctx);
 
-            // 3. Actions émises
+            // 3. Actions émises : seules les commandes câblées à la couche motrice l'atteignent.
             Proposals.Clear();
-            foreach (var b in Behaviors)
+            foreach (var b in Behaviors) { b.Activation = 0f; b.Contribution = 0f; }
+            var seen = new HashSet<NodeRuntime>();
+            foreach (var l in Links)
             {
-                b.Activation = 0f;
-                b.Contribution = 0f;
+                if (!l.IsMotor) continue;
+                l.Active = false;
+                l.SourceValue = l.SourceStrength = 0f;
+                if (l.Error != null) continue;
+                var b = l.Source;
+                var n = l.SourceNode;
                 if (!b.Enabled) continue;
-                foreach (var n in b.Nodes)
+                l.SourceValue = l.SourceStrength = n.RawActivation;
+                if (n.RawActivation <= 0.001f || !seen.Add(n)) continue;
+                var block = b.Blocked != BlockState.None ? b.Blocked : n.OutputBlock;
+                Proposals.Add(new Proposal
                 {
-                    if (!n.Def.IsAction || n.RawActivation <= 0.001f) continue;
-                    var block = b.Blocked != BlockState.None ? b.Blocked : n.OutputBlock;
-                    Proposals.Add(new Proposal
-                    {
-                        Behavior = b, Node = n, Channel = n.Def.Channel, Weight = n.RawActivation,
-                        Values = (float[])n.ActionValues.Clone(), Blocked = block
-                    });
-                    if (block == BlockState.None) b.Activation = Math.Max(b.Activation, n.RawActivation);
-                }
+                    Behavior = b, Node = n, Link = l, Channel = n.Def.Channel, Weight = n.RawActivation,
+                    Values = (float[])n.ActionValues.Clone(), Blocked = block
+                });
+                l.Active = block == BlockState.None;
+                if (block == BlockState.None) b.Activation = Math.Max(b.Activation, n.RawActivation);
             }
 
             // 4. Fusion locale par canal
@@ -474,6 +558,10 @@ namespace Creature.Brain
                 }
             }
             Contributors.Sort((x, y) => y.Contribution.CompareTo(x.Contribution));
+
+            // 6. Ce que les câbles liront au pas suivant
+            foreach (var b in Behaviors)
+                b.ExportedActivation = b.Enabled && !b.ActivationBlocked ? b.RawActivation : 0f;
         }
 
         BehaviorState ComputeState(BehaviorRuntime b)
@@ -483,56 +571,108 @@ namespace Creature.Brain
             if (b.Contribution > 0.05f) return BehaviorState.Contributing;
             if (b.Blocked == BlockState.Suppressed) return BehaviorState.Suppressed;
             if (b.Blocked == BlockState.Inhibited) return BehaviorState.Inhibited;
-            bool anyFree = false, anySuppressed = false;
+            bool anyFree = false, anySuppressed = false, any = false;
             foreach (var p in Proposals)
             {
                 if (p.Behavior != b) continue;
+                any = true;
                 if (p.Blocked == BlockState.None) anyFree = true;
                 else if (p.Blocked == BlockState.Suppressed) anySuppressed = true;
             }
+            if (!any) return BehaviorState.Active; // agit seulement par ses sorties vers d'autres comportements
             if (!anyFree && anySuppressed) return BehaviorState.Suppressed;
             if (!anyFree) return BehaviorState.Inhibited;
             return BehaviorState.Active;
         }
 
+        /// <summary>Valeur et intensité que transporte un câble (état du pas précédent, perceptions du pas courant).</summary>
+        void ReadSource(LinkRuntime l, out float v, out float s)
+        {
+            if (l.IsPerception) { v = ctx.Board != null ? ctx.Board.Get(l.Data.sourceNode) : 0f; s = 1f; return; }
+            var n = l.SourceNode;
+            if (n == null) { v = s = l.Source.ExportedActivation; return; }
+            if (n.Def.IsAction) { v = s = n.RawActivation; return; }
+            v = n.Output;
+            if (n.Def.IsPortOut) s = n.Strength >= 0f ? n.Strength : l.Source.ExportedActivation;
+            else s = n.Output;
+        }
+
         void ApplyLink(LinkRuntime l, float dt)
         {
+            if (l.IsMotor) return; // traité avec les propositions
             l.Active = false;
-            if (l.Error != null || !l.Source.Enabled || !l.Target.Enabled) { l.SourceValue = 0f; return; }
-            l.SourceValue = l.SourceNode != null
-                ? (l.SourceNode.Def.IsAction ? l.SourceNode.RawActivation : l.SourceNode.Output)
-                : l.Source.RawActivation;
-
+            bool on = l.Error == null && (l.IsPerception || l.Source.Enabled) && l.Target.Enabled;
+            if (!on) { l.SourceValue = l.SourceStrength = 0f; l.HoldTimer = 0f; l.Above = false; return; }
+            ReadSource(l, out float v, out float s);
+            l.SourceValue = v;
+            l.SourceStrength = s;
             var d = l.Data;
-            if (d.type == "modulate")
+
+            switch (d.type)
             {
-                float factor = Math.Max(0f, 1f + d.gain * l.SourceValue);
-                l.Active = Math.Abs(factor - 1f) > 0.01f;
-                if (l.TargetNode == null) l.Target.ModGain *= factor;
-                else if (l.TargetInput < 0) l.TargetNode.OutputMult *= factor;
-                else l.TargetNode.InputMult[l.TargetInput] *= factor;
-                return;
+                case "modulate":
+                {
+                    float factor = Math.Max(0f, 1f + d.gain * v);
+                    l.Active = Math.Abs(factor - 1f) > 0.01f;
+                    if (l.TargetNode == null) l.Target.ModGain *= factor;
+                    else if (l.TargetInput < 0) l.TargetNode.OutputMult *= factor;
+                    else l.TargetNode.InputMult[l.TargetInput] *= factor;
+                    return;
+                }
+                case "normal":
+                {
+                    // Plusieurs câbles sur une entrée : l'intensité la plus forte l'emporte. Une suppression passe avant.
+                    l.Active = s > SignalOn;
+                    var t = l.TargetNode;
+                    if (!l.Active || t.ExternalSuppressed) return;
+                    if (t.ExternalSet && t.ExternalStrength >= s) return;
+                    t.ExternalSet = true; t.ExternalValue = v; t.ExternalStrength = s; t.ExternalBy = l;
+                    return;
+                }
+                case "reset":
+                {
+                    bool above = s > d.threshold;
+                    if (above && !l.Above)
+                    {
+                        l.Target.ResetInternal();
+                        l.Target.LastReset = ctx.Time;
+                        l.LastFire = ctx.Time;
+                    }
+                    l.Above = above;
+                    l.Active = ctx.Time - l.LastFire < 0.5f;
+                    return;
+                }
             }
 
             // Inhibition et suppression : actives au-dessus du seuil, maintenues "hold" secondes.
-            if (l.SourceValue > d.threshold) l.HoldTimer = Math.Max(d.hold, dt * 0.5f);
+            if (s > d.threshold) l.HoldTimer = Math.Max(d.hold, dt * 0.5f);
             else l.HoldTimer -= dt;
             if (l.HoldTimer <= 0f) { l.HoldTimer = 0f; return; }
             l.Active = true;
 
-            var mode = d.type == "suppress" ? BlockState.Suppressed : BlockState.Inhibited;
-            if (l.TargetNode == null)
+            if (d.type == "inhibit")
             {
-                if (l.Target.Blocked == BlockState.None || mode == BlockState.Suppressed) l.Target.Blocked = mode;
+                if (l.TargetsActivation) l.Target.ActivationBlocked = true;
+                else if (l.TargetNode == null) { if (l.Target.Blocked == BlockState.None) l.Target.Blocked = BlockState.Inhibited; }
+                else if (l.TargetInput < 0) l.TargetNode.OutputBlock = BlockState.Inhibited;
+                else l.TargetNode.InputBlock[l.TargetInput] = BlockState.Inhibited;
+                return;
             }
-            else if (l.TargetInput < 0)
+
+            // Suppression : la valeur de la source remplace celle de l'entrée visée.
+            if (l.TargetNode == null) l.Target.Blocked = BlockState.Suppressed; // ancien format : comportement entier
+            else if (l.TargetNode.Def.IsPortIn && l.TargetInput < 0)
             {
-                l.TargetNode.OutputBlock = mode;
+                var t = l.TargetNode;
+                if (t.ExternalSuppressed && t.ExternalStrength >= s) return; // plusieurs suppressions : la plus forte
+                t.ExternalSet = t.ExternalSuppressed = true;
+                t.ExternalValue = v; t.ExternalStrength = s; t.ExternalBy = l;
             }
+            else if (l.TargetInput < 0) l.TargetNode.OutputBlock = BlockState.Suppressed; // ancien format
             else
             {
-                l.TargetNode.InputBlock[l.TargetInput] = mode;
-                if (mode == BlockState.Suppressed) l.TargetNode.InputReplace[l.TargetInput] = l.SourceValue;
+                l.TargetNode.InputBlock[l.TargetInput] = BlockState.Suppressed;
+                l.TargetNode.InputReplace[l.TargetInput] = v;
             }
         }
     }

@@ -40,8 +40,18 @@ pendant la simulation, sans redémarrer.
   automatiquement une variante (champ `basedOn`) qui les remplace dans la composition courante.
   Une variante ou un comportement créé peut être supprimé (avec confirmation) : la variante est
   remplacée par son original, son fichier enregistré est effacé.
-- Onglet Cerveau : cliquer sur un lien pour changer son type, sa source, sa cible (comportement
-  entier, sortie d'un nœud ou entrée précise) et ses réglages ; « + Nouveau lien ».
+- Onglet Cerveau (vue générale) : un bloc par comportement, avec des prises typées
+  (● intensité, ◆ direction, ■ commande). Tirer depuis une sortie (à droite) et relâcher sur :
+  une entrée (connexion normale), le **S** d'une entrée (suppression : remplace la valeur reçue),
+  le **−** à gauche d'une sortie (inhibition : bloque la sortie), le **↺** du bandeau (reset).
+  Les prises compatibles s'allument en vert ; la ligne d'état explique les refus.
+  Câbles à angles droits routés automatiquement, filtres par type, sélection d'un bloc ou d'un câble,
+  catégories (Survie, Exploration…) sans aucune priorité, panneau « Pourquoi ce mouvement ? ».
+- Entrées et sorties d'un comportement : nœuds « Entrée du comportement » / « Sortie du comportement »
+  du graphe interne. Une action n'agit sur le corps que par un câble vers la couche motrice
+  (posé d'office à la création de l'action).
+- Les anciennes compositions sont mises à niveau au chargement (`BrainMigration`), sans changer leur
+  fonctionnement. Vérification : menu **Creature > Tester le moteur du cerveau**.
 - Enregistrement en JSON dans `Sauvegardes/` à la racine du projet (`Comportements/`,
   `Compositions/`). Un comportement enregistré remplace celui du jeu de même identifiant.
   Les compositions enregistrées apparaissent dans les boutons d'architecture.

@@ -194,5 +194,207 @@ namespace Creature.Brain
             list.Remove(link);
             brain.links = list.ToArray();
         }
+
+        public static string UniqueLinkId(List<LinkData> links, string baseId)
+        {
+            string id = baseId;
+            int k = 2;
+            while (links.Exists(l => l != null && l.id == id)) id = baseId + "#" + k++;
+            return id;
+        }
+
+        // ---------- Câbles de la vue générale ----------
+        // Une seule règle de compatibilité, utilisée par le glisser-déposer ET par la validation :
+        // ce que l'interface laisse brancher est exactement ce que le moteur sait exécuter.
+
+        /// <summary>Où arrive un câble.</summary>
+        public enum TargetKind { Input, SuppressInput, InhibitOutput, Reset, Modulate, Motor }
+
+        /// <summary>Sortie d'où part un câble : instance + nœud (vide = activation), ou "perception" + signal.</summary>
+        public struct Endpoint
+        {
+            public string Instance;
+            public string Node;
+            public Endpoint(string instance, string node) { Instance = instance; Node = node; }
+        }
+
+        /// <summary>Type de signal d'une sortie : "act", "val", "dir" ou "cmd:canal". Null si ce n'est pas une sortie.</summary>
+        public static string OutputType(BrainRuntime brain, Endpoint e)
+        {
+            if (e.Instance == BrainRuntime.PerceptionId)
+                return e.Node != null && e.Node.Contains("angle") ? "dir" : "val";
+            var b = brain.Find(e.Instance);
+            if (b == null) return null;
+            if (string.IsNullOrEmpty(e.Node)) return "act";
+            var n = b.Node(e.Node);
+            if (n == null) return null;
+            if (n.Def.IsAction) return "cmd:" + n.Def.Channel;
+            if (n.Def.IsPortOut) return NodeLibrary.PortType(n.Data);
+            return null;
+        }
+
+        /// <summary>Type attendu par une entrée (nœud port_in).</summary>
+        public static string InputType(BrainRuntime brain, Endpoint e)
+        {
+            var b = brain.Find(e.Instance);
+            var n = b?.Node(e.Node);
+            return n != null && n.Def.IsPortIn ? NodeLibrary.PortType(n.Data) : null;
+        }
+
+        static bool Compatible(string src, string dst) => src == dst || (dst == "val" && src == "act");
+
+        public static string TypeLabel(string t)
+        {
+            switch (t)
+            {
+                case "act": return "Activation";
+                case "val": return "Valeur";
+                case "dir": return "Direction";
+                case "cmd:move": return "Commande Déplacement";
+                case "cmd:look": return "Commande Regard";
+                case "cmd:turn": return "Commande Rotation";
+                case "cmd:eat": return "Commande Manger";
+            }
+            return t ?? "?";
+        }
+
+        /// <summary>
+        /// Peut-on brancher "from" sur "to" ? to.Node = nœud visé (entrée, sortie, "@activation"),
+        /// ou canal moteur pour TargetKind.Motor. Renvoie null si oui, sinon la raison du refus.
+        /// </summary>
+        public static string CanConnect(BrainRuntime brain, Endpoint from, Endpoint to, TargetKind kind)
+        {
+            string st = OutputType(brain, from);
+            if (st == null) return "La source doit être une sortie.";
+            bool intensity = st == "act" || st == "val";
+            switch (kind)
+            {
+                case TargetKind.Motor:
+                    if (!st.StartsWith("cmd:")) return "La couche motrice reçoit des commandes, pas " + TypeLabel(st) + ".";
+                    if (st != "cmd:" + to.Node) return "Ce canal attend " + TypeLabel("cmd:" + to.Node) + ", la sortie donne " + TypeLabel(st) + ".";
+                    break;
+                case TargetKind.Input:
+                case TargetKind.SuppressInput:
+                {
+                    string dt = InputType(brain, to);
+                    if (dt == null) return "Ce connecteur n'est pas une entrée.";
+                    if (!Compatible(st, dt)) return "Types incompatibles : l'entrée attend " + TypeLabel(dt) + ", la sortie donne " + TypeLabel(st) + ".";
+                    break;
+                }
+                case TargetKind.InhibitOutput:
+                {
+                    if (!intensity) return "L'inhibition attend une intensité (Activation ou Valeur), pas " + TypeLabel(st) + ".";
+                    var tb = brain.Find(to.Instance);
+                    if (tb == null) return "Cible inconnue.";
+                    if (to.Node != BrainRuntime.ActivationNode)
+                    {
+                        var n = tb.Node(to.Node);
+                        if (n == null || !(n.Def.IsAction || n.Def.IsPortOut)) return "L'inhibition agit sur une sortie.";
+                    }
+                    break;
+                }
+                case TargetKind.Reset:
+                case TargetKind.Modulate:
+                    if (!intensity) return (kind == TargetKind.Reset ? "Un reset" : "Une modulation") + " se déclenche sur une intensité (Activation ou Valeur), pas " + TypeLabel(st) + ".";
+                    if (brain.Find(to.Instance) == null) return "Seul un comportement peut être visé.";
+                    break;
+            }
+            var d = Describe(from, to, kind);
+            if (brain.Data.links != null)
+                foreach (var l in brain.Data.links)
+                    if (l != null && l.type == d.type && l.source == d.source && (l.sourceNode ?? "") == (d.sourceNode ?? "") &&
+                        l.target == d.target && (l.targetNode ?? "") == (d.targetNode ?? "") && (l.targetPort ?? "") == (d.targetPort ?? ""))
+                        return "Ce câble existe déjà.";
+            return null;
+        }
+
+        static LinkData Describe(Endpoint from, Endpoint to, TargetKind kind)
+        {
+            var d = new LinkData { source = from.Instance, sourceNode = from.Node ?? "", target = to.Instance, targetNode = to.Node ?? "", targetPort = "", threshold = 0.15f, hold = 0.3f, gain = 1f };
+            switch (kind)
+            {
+                case TargetKind.Motor: d.type = "normal"; d.target = BrainRuntime.MotorId; d.targetNode = ""; d.targetPort = to.Node; d.threshold = 0f; d.hold = 0f; break;
+                case TargetKind.Input: d.type = "normal"; d.threshold = 0f; d.hold = 0f; break;
+                case TargetKind.SuppressInput: d.type = "suppress"; break;
+                case TargetKind.InhibitOutput: d.type = "inhibit"; break;
+                case TargetKind.Reset: d.type = "reset"; d.targetNode = ""; d.hold = 0f; break;
+                case TargetKind.Modulate: d.type = "modulate"; d.targetNode = ""; d.gain = -1f; d.threshold = 0f; d.hold = 0f; break;
+            }
+            return d;
+        }
+
+        /// <summary>Crée le câble s'il est permis (sinon null, et "error" dit pourquoi).</summary>
+        public static LinkData AddCable(BrainRuntime brain, Endpoint from, Endpoint to, TargetKind kind, out string error)
+        {
+            error = CanConnect(brain, from, to, kind);
+            if (error != null) return null;
+            var d = Describe(from, to, kind);
+            var list = new List<LinkData>(brain.Data.links ?? new LinkData[0]);
+            string tgt = kind == TargetKind.Motor ? "motor." + to.Node : to.Instance + (string.IsNullOrEmpty(d.targetNode) ? "" : "." + d.targetNode);
+            d.id = UniqueLinkId(list, d.type + ":" + from.Instance + (string.IsNullOrEmpty(from.Node) ? "" : "." + from.Node) + ">" + tgt);
+            list.Add(d);
+            brain.Data.links = list.ToArray();
+            return d;
+        }
+
+        // ---------- Catégories (organisation seulement) ----------
+
+        public static GroupData GroupOf(BrainData brain, string instance)
+        {
+            if (brain.groups == null) return null;
+            foreach (var g in brain.groups)
+                if (g != null && g.members != null && Array.IndexOf(g.members, instance) >= 0) return g;
+            return null;
+        }
+
+        /// <summary>Range un comportement dans une catégorie (null = sans catégorie). Un comportement n'est que dans une catégorie.</summary>
+        public static void SetGroup(BrainData brain, string instance, GroupData group)
+        {
+            if (brain.groups != null)
+                foreach (var g in brain.groups)
+                    if (g != null && g.members != null) g.members = Array.FindAll(g.members, m => m != instance);
+            if (group == null) return;
+            var list = new List<string>(group.members ?? new string[0]) { instance };
+            group.members = list.ToArray();
+        }
+
+        public static GroupData AddGroup(BrainData brain, string name, string color)
+        {
+            var list = new List<GroupData>(brain.groups ?? new GroupData[0]);
+            int k = list.Count + 1;
+            string id = "cat" + k;
+            while (list.Exists(g => g.id == id)) id = "cat" + ++k;
+            var g2 = new GroupData { id = id, name = name, color = color, members = new string[0] };
+            list.Add(g2);
+            brain.groups = list.ToArray();
+            return g2;
+        }
+
+        public static void RemoveGroup(BrainData brain, GroupData group)
+        {
+            var list = new List<GroupData>(brain.groups ?? new GroupData[0]);
+            list.Remove(group);
+            brain.groups = list.ToArray();
+        }
+
+        public static BlockLayout FindLayout(BrainData brain, string id)
+        {
+            if (brain.layout == null) return null;
+            foreach (var p in brain.layout) if (p != null && p.id == id) return p;
+            return null;
+        }
+
+        public static void SetLayout(BrainData brain, string id, float x, float y)
+        {
+            var p = FindLayout(brain, id);
+            if (p == null)
+            {
+                var list = new List<BlockLayout>(brain.layout ?? new BlockLayout[0]);
+                p = new BlockLayout { id = id };
+                list.Add(p);
+                brain.layout = list.ToArray();
+            }
+            p.x = x; p.y = y;
+        }
     }
 }

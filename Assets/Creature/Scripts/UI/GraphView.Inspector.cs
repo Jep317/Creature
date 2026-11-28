@@ -18,6 +18,7 @@ namespace Creature.UI
             if (current == "")
             {
                 if (selectedLink != null) BuildLinkInspector(selectedLink);
+                else if (selectedBlock != null) BuildBlockInspector(selectedBlock);
                 else BuildCompositionInspector();
                 return;
             }
@@ -219,6 +220,22 @@ namespace Creature.UI
                 Note("Le signal est lu sur le tableau des perceptions (panneau de droite).");
             }
 
+            if (n.Def.IsPortIn || n.Def.IsPortOut)
+            {
+                var types = new List<string> { "val", "act", "dir" };
+                var tlabels = new List<string> { "Valeur", "Activation", "Direction" };
+                Row("Type", HudView.Dropdown(tlabels, types.IndexOf(NodeLibrary.PortType(nd)), i =>
+                {
+                    if (i < 0) return;
+                    nd.portType = types[i];
+                    Touched(d);
+                    sim.ApplyEdit(true);
+                }));
+                Note(n.Def.IsPortIn
+                    ? "Prise d'entrée du bloc dans la vue Cerveau. Sans câble actif, elle laisse passer son entrée « defaut » (la logique interne). Un câble normal lui donne une valeur ; une suppression (S) la remplace."
+                    : "Prise de sortie du bloc dans la vue Cerveau. « valeur » est publiée ; « intensite » dit si le signal est présent (non reliée : l'activation du comportement).");
+            }
+
             var live = Note("");
             live.style.color = CategoryColor(n.Def.Category);
             inspectorUpdaters.Add(() => live.text = "Sortie actuelle : " + F(n.Def.IsAction ? n.RawActivation : n.Output));
@@ -406,12 +423,52 @@ namespace Creature.UI
             sim.ApplyEdit(true);
         }
 
-        // ---------- Composition (vue cerveau, aucun lien sélectionné) ----------
+        // ---------- Composition (vue générale, rien de sélectionné) ----------
 
         void BuildCompositionInspector()
         {
             var bd = sim.BrainData;
-            Title("Composition");
+            Title("Pourquoi ce mouvement ?");
+            var why = Note("");
+            why.style.color = HudView.TextColor;
+            inspectorUpdaters.Add(() => why.text = WhyText(null));
+
+            Section("Catégories");
+            Note("Des étiquettes de classement, sans priorité ni règle : un câble peut relier n'importe quelles catégories.");
+            if (bd.groups != null)
+                foreach (var g in bd.groups)
+                {
+                    if (g == null) continue;
+                    var grp = g;
+                    var row = Row(null, null);
+                    var colors = new List<string>(GroupPalette);
+                    if (!colors.Contains(grp.color)) colors.Insert(0, grp.color);
+                    var sw = Small("●", () =>
+                    {
+                        int k = colors.IndexOf(grp.color);
+                        grp.color = colors[(k + 1) % colors.Count];
+                        sim.ApplyEdit(true);
+                    });
+                    sw.style.color = Simulation.Visuals.Hex(grp.color, HudView.Accent);
+                    sw.tooltip = "Changer la couleur";
+                    row.Add(sw);
+                    var f = HudView.Field(grp.name, v => { if (!string.IsNullOrWhiteSpace(v)) { grp.name = v.Trim(); sim.ApplyEdit(true); } }, 150f);
+                    row.Add(f);
+                    int n = grp.members != null ? grp.members.Length : 0;
+                    row.Add(HudView.Text(" " + n, 11, false, HudView.DimText));
+                    var x = Small("✕", () => { GraphEditing.RemoveGroup(bd, grp); sim.ApplyEdit(true); });
+                    x.tooltip = "Supprimer la catégorie (ses comportements deviennent sans catégorie)";
+                    row.Add(x);
+                }
+            ButtonRow(Small("+ Nouvelle catégorie", () =>
+            {
+                int k = bd.groups != null ? bd.groups.Length : 0;
+                GraphEditing.AddGroup(bd, "Nouvelle catégorie", GroupPalette[k % GroupPalette.Length]);
+                Show("Catégorie créée : renomme-la ici, puis range un comportement dedans (clic sur le bloc).");
+                sim.ApplyEdit(true);
+            }));
+
+            Section("Composition");
             Note(string.IsNullOrEmpty(bd.description) ? "" : bd.description);
             var nameField = HudView.Field(bd.name, v => { if (!string.IsNullOrWhiteSpace(v)) bd.name = v.Trim(); });
             Row("Nom", nameField);
@@ -426,155 +483,232 @@ namespace Creature.UI
                 }
                 else Show("Échec de l'enregistrement : " + err);
             }));
-            Note("Enregistre les comportements utilisés, leurs liens et les règles de fusion. Les comportements modifiés sont enregistrés avec.");
+            Note("Enregistre les comportements, les câbles, les catégories, la position des blocs et les règles de fusion.");
+        }
 
-            Section("Liens entre comportements");
-            Note("inhibe : bloque la cible tant que la source est au-dessus du seuil.\n" +
-                 "supprime : remplace la valeur de la cible par celle de la source.\n" +
-                 "module : multiplie la cible par (1 + gain × source), sans la bloquer.");
+        static readonly string[] GroupPalette = { "#C98A1B", "#4F8A1D", "#1B7FA3", "#8A4FD1", "#C2410C", "#0F766E", "#BE185D", "#64748B" };
+
+        /// <summary>
+        /// Explication lue dans le moteur : commandes envoyées au corps, qui y contribue,
+        /// sorties bloquées, entrées remplacées, resets récents. "only" limite à un comportement.
+        /// </summary>
+        string WhyText(BehaviorRuntime only)
+        {
             var brain = sim.Brain;
+            var sb = new System.Text.StringBuilder();
+            if (only == null)
+            {
+                foreach (var ch in ChannelDef.All)
+                {
+                    brain.Commands.TryGetValue(ch.Name, out var cmd);
+                    if (cmd == null || !cmd.Active) continue;
+                    var who = new List<string>();
+                    foreach (var p in brain.Proposals)
+                        if (p.Channel == ch.Name && p.Blocked == BlockState.None) who.Add(p.Behavior.Name + " (" + Mathf.RoundToInt(p.Contribution * 100f) + " %)");
+                    sb.Append("• ").Append(ch.Label).Append(" = ").Append(CommandText(ch.Name, cmd))
+                      .Append(". Vient de : ").Append(string.Join(" + ", who))
+                      .Append(" [").Append(Combiners.Get(brain.RuleOf(ch.Name)).Label.ToLowerInvariant()).Append("]\n");
+                }
+                if (sb.Length == 0) sb.Append("• Aucune commande n'est envoyée au corps.\n");
+            }
             foreach (var l in brain.Links)
             {
+                if (!l.Active || l.Error != null || l.IsMotor) continue;
+                if (only != null && l.Target != only && l.Source != only) continue;
+                string src = l.IsPerception ? l.Data.sourceNode : l.Source.Name + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode) : "");
+                string tgt = l.Target.Name + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation" : "");
+                switch (l.Data.type)
+                {
+                    case "inhibit":
+                        sb.Append("− ").Append(tgt).Append(" est bloquée par ").Append(src).Append(" (").Append(F(l.SourceStrength)).Append(" > ").Append(F(l.Data.threshold)).Append(")\n");
+                        break;
+                    case "suppress":
+                    {
+                        var t = l.TargetNode;
+                        bool port = t != null && t.Def.IsPortIn && t.ExternalBy == l;
+                        sb.Append("S ").Append(tgt).Append(" reçoit ").Append(port && NodeLibrary.PortType(t.Data) == "dir" ? Mathf.RoundToInt(l.SourceValue * Mathf.Rad2Deg) + "°" : F(l.SourceValue))
+                          .Append(" de ").Append(src).Append(port ? " au lieu de " + (NodeLibrary.PortType(t.Data) == "dir" ? Mathf.RoundToInt(t.InternalValue * Mathf.Rad2Deg) + "°" : F(t.InternalValue)) + " (logique interne)" : "").Append("\n");
+                        break;
+                    }
+                    case "reset":
+                        sb.Append("↺ ").Append(l.Target.Name).Append(" réinitialisé par ").Append(src).Append("\n");
+                        break;
+                    case "normal":
+                        if (only != null) sb.Append("→ ").Append(src).Append(" envoie ").Append(F(l.SourceValue)).Append(" à ").Append(tgt).Append("\n");
+                        break;
+                    case "modulate":
+                        sb.Append("~ ").Append(tgt).Append(" modulé par ").Append(src).Append("\n");
+                        break;
+                }
+            }
+            if (only == null)
+            {
+                sb.Append("\nEn parallèle : ");
+                var parts = new List<string>();
+                foreach (var b in brain.Behaviors) parts.Add(b.Name + " " + StateLabel(b.State));
+                sb.Append(string.Join(" · ", parts));
+            }
+            return sb.ToString().TrimEnd();
+        }
+
+        // ---------- Bloc sélectionné dans la vue générale ----------
+
+        void BuildBlockInspector(string id)
+        {
+            var bd = sim.BrainData;
+            if (id == BrainRuntime.PerceptionId || id == BrainRuntime.MotorId)
+            {
+                bool motor = id == BrainRuntime.MotorId;
+                Title(motor ? "Couche motrice" : "Perceptions");
+                Note(motor
+                    ? "Reçoit les commandes des comportements, canal par canal, et les combine selon la règle du canal (réglable dans le panneau de droite). Aucun arbitre : tout ce qui arrive non bloqué contribue."
+                    : "Les signaux écrits par les capteurs. Les comportements les lisent par leurs nœuds Perception (pointillés gris). Une perception peut aussi être câblée sur une entrée de comportement du même type.");
+                if (motor)
+                {
+                    var live = Note("");
+                    live.style.color = HudView.TextColor;
+                    inspectorUpdaters.Add(() => live.text = WhyText(null));
+                }
+                ButtonRow(Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
+                return;
+            }
+            var b = sim.Brain.Find(id);
+            if (b == null) { selectedBlock = null; BuildCompositionInspector(); return; }
+            Title(b.Name);
+            if (!string.IsNullOrEmpty(b.Data.description)) Note(b.Data.description);
+            ButtonRow(Small("Ouvrir le graphe interne", () =>
+            {
+                current = b.Instance;
+                selectedBlock = null;
+                Show("");
+                Rebuild();
+            }), Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
+
+            var state = Note("");
+            inspectorUpdaters.Add(() =>
+            {
+                state.text = "État : " + StateLabel(b.State) + " · activation " + F(b.RawActivation) + " · part " + F(b.Contribution);
+                state.style.color = HudView.TextColor;
+            });
+
+            var groups = new List<GroupData> { null };
+            var glabels = new List<string> { "Sans catégorie" };
+            if (bd.groups != null) foreach (var g in bd.groups) if (g != null) { groups.Add(g); glabels.Add(g.name); }
+            Row("Catégorie", HudView.Dropdown(glabels, Mathf.Max(0, groups.IndexOf(GraphEditing.GroupOf(bd, id))), i =>
+            {
+                if (i < 0) return;
+                GraphEditing.SetGroup(bd, id, groups[i]);
+                sim.ApplyEdit(true);
+            }));
+            var en = new Toggle { value = b.Ref.enabled };
+            en.RegisterValueChangedCallback(e => { b.Ref.enabled = e.newValue; sim.NotifyBrainChanged(); });
+            Row("Activé", en);
+
+            Section("Connecteurs");
+            foreach (var n in b.Nodes)
+            {
+                if (!(n.Def.IsPortIn || n.Def.IsPortOut || n.Def.IsAction)) continue;
+                string type = n.Def.IsAction ? "Commande " + n.Def.Channel : GraphEditing.TypeLabel(NodeLibrary.PortType(n.Data));
+                Note((n.Def.IsPortIn ? "⟵ " : "⟶ ") + NodeTitle(n) + " · " + type);
+            }
+            Note("⟶ Activation · Activation");
+            Note("Pour ajouter une entrée ou une sortie : ouvrir le graphe interne et ajouter un nœud « Entrée du comportement » ou « Sortie du comportement ».");
+
+            Section("Câbles");
+            foreach (var l in sim.Brain.Links)
+            {
+                if (l.Source != b && l.Target != b) continue;
                 var link = l;
-                var btn = Small(LinkSentence(l.Data), () => { selectedLink = link.Data; BuildInspector(); });
+                var btn = Small(CableSentence(l), () => { selectedLink = link.Data; selectedBlock = null; BuildInspector(); });
                 btn.style.whiteSpace = WhiteSpace.Normal;
                 btn.style.height = StyleKeyword.Auto;
                 btn.style.minHeight = 22;
                 btn.style.unityTextAlign = TextAnchor.MiddleLeft;
-                if (l.Error != null) btn.style.color = Warn;
+                btn.style.color = l.Error != null ? Warn : CableColor(KindOf(l));
                 inspector.Add(btn);
             }
-            if (brain.Links.Count == 0) Note("Aucun lien : les comportements ne s'influencent qu'au moment de la fusion des actions.");
-            ButtonRow(Small("+ Nouveau lien", () =>
-            {
-                if (brain.Behaviors.Count < 1) { Show("Il faut au moins un comportement."); return; }
-                var s = brain.Behaviors[0].Instance;
-                var t = brain.Behaviors.Count > 1 ? brain.Behaviors[1].Instance : s;
-                selectedLink = GraphEditing.AddLink(sim.BrainData, "inhibit", s, t);
-                Show("Lien créé : choisis sa source, sa cible et son type.");
-                sim.ApplyEdit(true);
-            }));
+
+            Section("En ce moment");
+            var why = Note("");
+            why.style.color = HudView.TextColor;
+            inspectorUpdaters.Add(() => { string w = WhyText(b); why.text = w.Length > 0 ? w : "Aucun câble actif ne le concerne."; });
         }
 
-        // ---------- Lien ----------
+        string CableSentence(LinkRuntime l)
+        {
+            var d = l.Data;
+            string sym = CableSymbol(KindOf(l)) ?? "→";
+            string src = l.IsPerception ? d.sourceNode : (l.Source != null ? l.Source.Name : d.source) + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode) : "");
+            string tgt = l.IsMotor ? "Couche motrice · " + d.targetPort
+                : (l.Target != null ? l.Target.Name : d.target) + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation" : "");
+            return sym + "  " + src + "  →  " + tgt + (l.Error != null ? "  (erreur)" : "");
+        }
 
-        static readonly string[] LinkTypes = { "inhibit", "suppress", "modulate" };
-        static readonly List<string> LinkTypeLabels = new List<string> { "inhibe (bloque)", "supprime (remplace)", "module (fait varier)" };
+        // ---------- Câble ----------
 
         void BuildLinkInspector(LinkData d)
         {
             var brain = sim.Brain;
             LinkRuntime lr = null;
             foreach (var l in brain.Links) if (l.Data == d) lr = l;
+            if (lr == null) { selectedLink = null; BuildCompositionInspector(); return; }
+            string kind = KindOf(lr);
 
-            Title("Lien");
-            var sentence = Note(LinkSentence(d));
+            Title(KindLabel(kind));
+            var sentence = Note(CableSentence(lr));
             sentence.style.color = HudView.TextColor;
+            var ga = lr.Source != null ? GraphEditing.GroupOf(sim.BrainData, lr.Source.Instance) : null;
+            var gb = lr.Target != null ? GraphEditing.GroupOf(sim.BrainData, lr.Target.Instance) : null;
+            if (ga != null && gb != null && ga != gb) Note("Relie deux catégories : " + ga.name + " → " + gb.name + ".");
             ButtonRow(Small("← Composition", () => { selectedLink = null; BuildInspector(); }));
 
-            Row("Type", HudView.Dropdown(LinkTypeLabels, System.Array.IndexOf(LinkTypes, d.type), i =>
+            switch (kind)
             {
-                if (i < 0) return;
-                d.type = LinkTypes[i];
-                if (d.type == "modulate" && Mathf.Approximately(d.gain, 1f)) d.gain = -1f;
-                sim.ApplyEdit(true);
-            }));
-
-            var instances = new List<string>();
-            var names = new List<string>();
-            foreach (var b in brain.Behaviors)
-            {
-                instances.Add(b.Instance);
-                names.Add(b.Name + (b.Instance != b.Data.id ? " [" + b.Instance + "]" : ""));
+                case "normal": Note("Transmet la valeur de la sortie à l'entrée. L'entrée l'utilise tant que l'intensité dépasse " + F(BrainRuntime.SignalOn) + " ; sinon elle reprend sa valeur interne. Plusieurs câbles : la plus forte intensité l'emporte."); break;
+                case "motor": Note("Envoie cette commande à la couche motrice. Sans ce câble, l'action ne fait pas bouger le corps."); break;
+                case "inhibit": Note("Tant que l'intensité de la source dépasse le seuil (plus le maintien), la sortie visée est bloquée. Rien n'est remplacé."); break;
+                case "suppress": Note("Tant que l'intensité de la source dépasse le seuil (plus le maintien), sa valeur remplace celle de l'entrée visée. Le comportement continue de tourner avec cette valeur."); break;
+                case "reset": Note("Quand l'intensité de la source franchit le seuil vers le haut, l'état interne du comportement visé est remis à zéro."); break;
+                case "modulate": Note("Multiplie la cible par (1 + gain × source), sans la bloquer. Gain négatif : la source l'affaiblit."); break;
             }
 
-            Section("Source");
-            Row("Comportement", HudView.Dropdown(names, instances.IndexOf(d.source), i =>
+            // Le type peut changer quand la prise d'arrivée accepte plusieurs mécanismes.
+            var types = new List<string>();
+            if (lr.TargetNode != null && lr.TargetNode.Def.IsPortIn && string.IsNullOrEmpty(d.targetPort)) { types.Add("normal"); types.Add("suppress"); }
+            else if (!lr.IsMotor && lr.TargetNode == null && !lr.TargetsActivation) { types.Add("reset"); types.Add("modulate"); types.Add("inhibit"); }
+            else if (lr.TargetsActivation) { types.Add("inhibit"); types.Add("modulate"); }
+            if (types.Count > 1 && types.Contains(d.type))
             {
-                if (i < 0) return;
-                d.source = instances[i];
-                d.sourceNode = null;
-                sim.ApplyEdit(true);
-            }));
-            var src = brain.Find(d.source);
-            if (src != null)
-            {
-                var ids = new List<string> { "" };
-                var labels = new List<string> { "son activation" };
-                foreach (var n in src.Nodes) { ids.Add(n.Id); labels.Add("nœud " + NodeTitle(n)); }
-                Row("Signal", HudView.Dropdown(labels, Mathf.Max(0, ids.IndexOf(d.sourceNode ?? "")), i =>
+                var labels = new List<string>();
+                foreach (var t in types) labels.Add(t == "inhibit" && lr.TargetNode == null && !lr.TargetsActivation ? "Inhibition de tout le comportement" : KindLabel(t));
+                Row("Type", HudView.Dropdown(labels, types.IndexOf(d.type), i =>
                 {
                     if (i < 0) return;
-                    d.sourceNode = ids[i] == "" ? null : ids[i];
+                    d.type = types[i];
+                    if (d.type == "modulate" && Mathf.Approximately(d.gain, 1f)) d.gain = -1f;
+                    if ((d.type == "inhibit" || d.type == "suppress" || d.type == "reset") && d.threshold <= 0f) d.threshold = 0.15f;
                     sim.ApplyEdit(true);
                 }));
             }
 
-            Section("Cible");
-            Row("Comportement", HudView.Dropdown(names, instances.IndexOf(d.target), i =>
-            {
-                if (i < 0) return;
-                d.target = instances[i];
-                d.targetNode = null;
-                d.targetPort = null;
-                sim.ApplyEdit(true);
-            }));
-            var tgt = brain.Find(d.target);
-            if (tgt != null)
-            {
-                var ids = new List<string> { "" };
-                var labels = new List<string> { "tout le comportement" };
-                foreach (var n in tgt.Nodes) { ids.Add(n.Id); labels.Add("nœud " + NodeTitle(n)); }
-                Row("Point visé", HudView.Dropdown(labels, Mathf.Max(0, ids.IndexOf(d.targetNode ?? "")), i =>
-                {
-                    if (i < 0) return;
-                    d.targetNode = ids[i] == "" ? null : ids[i];
-                    d.targetPort = null;
-                    sim.ApplyEdit(true);
-                }));
-                var tn = tgt.Node(d.targetNode);
-                if (tn != null)
-                {
-                    var ports = new List<string> { "" };
-                    var plabels = new List<string> { "sa sortie" };
-                    foreach (var p in tn.Def.Inputs) { ports.Add(p); plabels.Add("entrée " + p); }
-                    Row("Où", HudView.Dropdown(plabels, Mathf.Max(0, ports.IndexOf(d.targetPort ?? "")), i =>
-                    {
-                        if (i < 0) return;
-                        d.targetPort = ports[i] == "" ? null : ports[i];
-                        sim.ApplyEdit(true);
-                    }));
-                }
-            }
-
-            Section("Réglages");
-            if (d.type == "modulate")
-            {
-                Row("Gain", HudView.NumberField(d.gain, v => d.gain = v));
-                Note("Facteur appliqué = 1 + gain × source (jamais négatif). Gain négatif : la source affaiblit la cible.");
-            }
-            else
-            {
-                Row("Seuil", HudView.NumberField(d.threshold, v => d.threshold = v));
-                Row("Maintien (s)", HudView.NumberField(d.hold, v => d.hold = Mathf.Max(0f, v)));
-                Note("Le lien agit quand la source dépasse le seuil, et reste actif le temps du maintien après qu'elle est retombée.");
-            }
-            Note("Les réglages s'appliquent immédiatement, sans redémarrer.");
+            if (kind == "modulate") Row("Gain", HudView.NumberField(d.gain, v => d.gain = v));
+            if (kind == "inhibit" || kind == "suppress" || kind == "reset") Row("Seuil", HudView.NumberField(d.threshold, v => d.threshold = v));
+            if (kind == "inhibit" || kind == "suppress") Row("Maintien (s)", HudView.NumberField(d.hold, v => d.hold = Mathf.Max(0f, v)));
 
             var state = Note("");
             inspectorUpdaters.Add(() =>
             {
-                if (lr == null) { state.text = ""; return; }
                 if (lr.Error != null) { state.text = "Erreur : " + lr.Error; state.style.color = Color.red; return; }
-                state.text = (lr.Active ? "Actif" : "Au repos") + " · valeur de la source " + F(lr.SourceValue);
-                state.style.color = lr.Active ? Warn : HudView.DimText;
+                state.text = (lr.Active ? "Actif" : "Au repos") + " · valeur " + F(lr.SourceValue) + " · intensité " + F(lr.SourceStrength);
+                state.style.color = lr.Active ? CableColor(kind) : HudView.DimText;
             });
+            Note("Identifiant dans la composition : " + d.id);
 
-            ButtonRow(Small("Supprimer ce lien", () =>
+            ButtonRow(Small("Supprimer ce câble", () =>
             {
                 GraphEditing.RemoveLink(sim.BrainData, d);
                 selectedLink = null;
-                Show("Lien supprimé.");
+                Show("Câble supprimé.");
                 sim.ApplyEdit(true);
             }));
         }

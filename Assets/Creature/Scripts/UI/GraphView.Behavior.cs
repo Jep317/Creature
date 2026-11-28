@@ -304,8 +304,26 @@ namespace Creature.UI
             var nd = GraphEditing.AddNode(b.Data, def.Type, x, y, signal);
             if (nd == null) return;
             selectedNode = nd.id;
-            Show("Nœud « " + def.Label + " » ajouté" + (def.Type == "sense" ? " : choisis le signal perçu dans l'inspecteur." : "."));
-            CommitStructure(b);
+            string extra = def.Type == "sense" ? " : choisis le signal perçu dans l'inspecteur." : ".";
+            if (def.IsPortIn || def.IsPortOut)
+            {
+                nd.portType = "val";
+                nd.label = def.IsPortIn ? "Entrée" : "Sortie";
+                extra = " : il apparaît comme prise sur le bloc dans la vue Cerveau. Choisis son nom et son type dans l'inspecteur.";
+            }
+            Touched(b.Data);
+            if (def.IsAction)
+            {
+                // Une action n'agit sur le corps que par un câble vers la couche motrice : on le pose d'office (il reste supprimable).
+                foreach (var r in sim.BrainData.behaviors ?? new BehaviorRef[0])
+                {
+                    var rt = r != null ? sim.Brain.Find(r.instance) : null;
+                    if (rt != null && rt.Data == b.Data) BrainMigration.AddMotorLink(sim.BrainData, r.instance, nd);
+                }
+                extra = " et câblé à la couche motrice (canal " + def.Channel + ").";
+            }
+            Show("Nœud « " + def.Label + " » ajouté" + extra);
+            sim.ApplyEdit(true);
         }
 
         List<string> SignalChoices(string current)

@@ -1,0 +1,1204 @@
+using System.Collections.Generic;
+using Creature.Brain;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Creature.UI
+{
+    /// <summary>
+    /// Vue générale du cerveau : un bloc par comportement, des connecteurs typés et des câbles.
+    /// Tout ce qui est dessiné vient des données du cerveau (BrainData.links, nœuds port_in / port_out / actions)
+    /// et tout l'état affiché est lu dans le moteur (LinkRuntime, NodeRuntime, Proposals, Commands).
+    /// Créer un câble passe par GraphEditing.AddCable, qui applique la même règle de compatibilité que le moteur.
+    /// </summary>
+    public sealed partial class GraphView
+    {
+        // ---------- Géométrie ----------
+        const float BW = 208f;          // largeur d'un bloc
+        const float BHead = 44f;        // bandeau (nom, catégorie, état, activation)
+        const float BRow = 24f;         // hauteur d'une ligne de connecteur
+        const float Grid = 8f;          // pas de la grille de routage
+
+        // ---------- Couleurs ----------
+        static readonly Color CNormal = new Color(0.76f, 0.79f, 0.85f);
+        static readonly Color CInhibit = new Color(1f, 0.36f, 0.36f);
+        static readonly Color CSuppress = new Color(0.66f, 0.53f, 1f);
+        static readonly Color CReset = new Color(0.94f, 0.40f, 0.77f);
+        static readonly Color CModulate = new Color(0.88f, 0.64f, 0.25f);
+        static readonly Color CPerception = new Color(0.42f, 0.47f, 0.54f);
+        static readonly Color COk = new Color(0.30f, 0.85f, 0.50f);
+        static readonly Color CBlock = new Color(0.12f, 0.13f, 0.17f, 0.98f);
+
+        // ---------- Filtres d'affichage (gardés entre deux reconstructions) ----------
+        static readonly string[] FilterKeys = { "normal", "motor", "inhibit", "suppress", "reset", "modulate", "perception" };
+        static readonly string[] FilterLabels = { "Normales", "Moteur", "− Inhibition", "S Suppression", "↺ Reset", "~ Modulation", "Perceptions" };
+        readonly HashSet<string> hiddenKinds = new HashSet<string>();
+        bool showZones = true;
+
+        string selectedBlock;   // bloc sélectionné dans la vue générale
+
+        // ---------- Modèle d'affichage ----------
+        sealed class OvRow
+        {
+            public string Key;          // id du nœud, "@activation" ou "@sens"
+            public string Label;
+            public bool IsInput, IsOutput, IsSensor;
+            public string Type;         // act, val, dir, cmd:canal
+            public NodeRuntime Node;
+            public Label Value;
+            public VisualElement Band;
+            public Label Text;
+        }
+
+        sealed class OvBlock
+        {
+            public string Id;           // instance, "perception" ou "motor"
+            public BehaviorRuntime B;
+            public VisualElement Box;
+            public Vector2 Pos;
+            public readonly List<OvRow> Rows = new List<OvRow>();
+            public float H => BHead + Rows.Count * BRow + 8f;
+            public float RowY(int i) => Pos.y + BHead + 12f + i * BRow;
+            public int IndexOf(string key) { for (int i = 0; i < Rows.Count; i++) if (Rows[i].Key == key) return i; return -1; }
+        }
+
+        sealed class Sock
+        {
+            public VisualElement El;
+            public OvBlock Block;
+            public string Node;                     // nœud (ou canal pour la couche motrice)
+            public bool IsOutput;
+            public GraphEditing.TargetKind Kind;    // pour une prise d'arrivée
+            public Color Base;
+        }
+
+        sealed class OvCable
+        {
+            public LinkRuntime L;       // null pour une lecture de perception
+            public string Kind;         // normal, motor, inhibit, suppress, reset, modulate, perception
+            public OvBlock From, To;
+            public string FromKey, ToKey;
+            public bool ToHeader, ToSuppress;
+            public List<Vector2> Pts = new List<Vector2>();
+            public VisualElement Marker;
+            public Label MarkerText;
+            public Label Tag;
+            public NodeRuntime SenseNode;   // perception : un nœud qui lit ce signal
+            public string Signal;
+        }
+
+        readonly List<OvBlock> ovBlocks = new List<OvBlock>();
+        readonly Dictionary<string, OvBlock> ovById = new Dictionary<string, OvBlock>();
+        readonly List<OvCable> ovCables = new List<OvCable>();
+        readonly List<Sock> ovSocks = new List<Sock>();
+        VisualElement cableLayer;
+        VisualElement zoneLayer;
+        Vector2 ovCanvasSize;
+
+        // glisser un câble
+        Sock dragSock;
+        Vector2 dragPoint;
+        Sock hoverSock;
+        string hoverError;
+        // glisser un bloc
+        OvBlock dragBlock;
+        Vector2 dragBlockStart, dragPointerStart;
+        bool dragBlockMoved;
+
+        static Color CableColor(string kind)
+        {
+            switch (kind)
+            {
+                case "inhibit": return CInhibit;
+                case "suppress": return CSuppress;
+                case "reset": return CReset;
+                case "modulate": return CModulate;
+                case "perception": return CPerception;
+            }
+            return CNormal;
+        }
+
+        static string CableSymbol(string kind)
+        {
+            switch (kind)
+            {
+                case "inhibit": return "−";
+                case "suppress": return "S";
+                case "reset": return "↺";
+                case "modulate": return "~";
+            }
+            return null;
+        }
+
+        static string KindLabel(string kind)
+        {
+            switch (kind)
+            {
+                case "normal": return "Connexion normale";
+                case "motor": return "Vers la couche motrice";
+                case "inhibit": return "Inhibition";
+                case "suppress": return "Suppression";
+                case "reset": return "Reset";
+                case "modulate": return "Modulation";
+                case "perception": return "Lecture de perception";
+            }
+            return kind;
+        }
+
+        static string KindOf(LinkRuntime l) => l.IsMotor ? "motor" : l.Data.type ?? "";
+
+        // ---------- Construction ----------
+
+        void BuildOverview()
+        {
+            hint.text = "Tirer depuis une prise de sortie (à droite d'un bloc) et relâcher sur une prise compatible : " +
+                        "entrée = connexion normale, S = suppression (remplace l'entrée), − à gauche d'une sortie = inhibition (bloque la sortie), " +
+                        "↺ du bandeau = reset. Glisser un bloc par son bandeau. Clic sur un câble ou un bloc : inspecteur. Les catégories n'imposent aucune priorité.";
+            ovBlocks.Clear(); ovById.Clear(); ovCables.Clear(); ovSocks.Clear();
+            dragSock = null; hoverSock = null; dragBlock = null;
+            var brain = sim.Brain;
+
+            zoneLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            zoneLayer.style.position = Position.Absolute;
+            zoneLayer.style.left = 0; zoneLayer.style.top = 0; zoneLayer.style.right = 0; zoneLayer.style.bottom = 0;
+            lineLayer.Add(zoneLayer);
+            cableLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            cableLayer.style.position = Position.Absolute;
+            cableLayer.style.left = 0; cableLayer.style.top = 0; cableLayer.style.right = 0; cableLayer.style.bottom = 0;
+            cableLayer.generateVisualContent += DrawCables;
+            wireLayer.Add(cableLayer);
+
+            // Blocs : perceptions, comportements, couche motrice
+            var signals = new SortedSet<string>(System.StringComparer.Ordinal);
+            foreach (var b in brain.Behaviors)
+                foreach (var n in b.Nodes)
+                    if (n.Def.Type == "sense" && !string.IsNullOrEmpty(n.Data.signal)) signals.Add(n.Data.signal);
+            foreach (var l in brain.Links) if (l.IsPerception) signals.Add(l.Data.sourceNode);
+            var perception = new OvBlock { Id = BrainRuntime.PerceptionId };
+            foreach (var s in signals)
+                perception.Rows.Add(new OvRow { Key = s, Label = s, IsOutput = true, Type = GraphEditing.OutputType(brain, new GraphEditing.Endpoint(BrainRuntime.PerceptionId, s)) });
+            AddOvBlock(perception);
+
+            foreach (var b in brain.Behaviors)
+            {
+                var ob = new OvBlock { Id = b.Instance, B = b };
+                bool senses = false;
+                foreach (var n in b.Nodes) if (n.Def.Type == "sense") senses = true;
+                if (senses) ob.Rows.Add(new OvRow { Key = "@sens", Label = "Capteurs", IsSensor = true });
+                var ins = new List<NodeRuntime>();
+                var outs = new List<NodeRuntime>();
+                foreach (var n in b.Nodes)
+                {
+                    if (n.Def.IsPortIn) ins.Add(n);
+                    else if (n.Def.IsAction || n.Def.IsPortOut) outs.Add(n);
+                }
+                ins.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
+                outs.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
+                foreach (var n in ins) ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsInput = true, Node = n, Type = NodeLibrary.PortType(n.Data) });
+                foreach (var n in outs)
+                    ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsOutput = true, Node = n, Type = n.Def.IsAction ? "cmd:" + n.Def.Channel : NodeLibrary.PortType(n.Data) });
+                ob.Rows.Add(new OvRow { Key = BrainRuntime.ActivationNode, Label = "Activation", IsOutput = true, Type = "act" });
+                AddOvBlock(ob);
+            }
+
+            var motor = new OvBlock { Id = BrainRuntime.MotorId };
+            foreach (var ch in ChannelDef.All) motor.Rows.Add(new OvRow { Key = ch.Name, Label = ch.Label, IsInput = true, Type = "cmd:" + ch.Name });
+            AddOvBlock(motor);
+
+            PlaceBlocks();
+            foreach (var ob in ovBlocks) BuildBlockElement(ob);
+
+            // Câbles du cerveau
+            foreach (var l in brain.Links)
+            {
+                var c = CableFor(l);
+                if (c != null) ovCables.Add(c);
+            }
+            // Lectures de perception (déduites des nœuds Perception internes)
+            foreach (var b in brain.Behaviors)
+            {
+                var seen = new HashSet<string>();
+                foreach (var n in b.Nodes)
+                {
+                    if (n.Def.Type != "sense" || string.IsNullOrEmpty(n.Data.signal) || !seen.Add(n.Data.signal)) continue;
+                    ovCables.Add(new OvCable { Kind = "perception", From = perception, FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = "@sens", SenseNode = n, Signal = n.Data.signal });
+                }
+            }
+            foreach (var c in ovCables) BuildCableDecor(c);
+
+            RerouteAll();
+            DrawZones();
+            updaters.Add(UpdateOverview);
+        }
+
+        void AddOvBlock(OvBlock ob)
+        {
+            ovBlocks.Add(ob);
+            ovById[ob.Id] = ob;
+        }
+
+        /// <summary>Positions enregistrées, sinon une disposition par défaut : perceptions à gauche, couche motrice à droite.</summary>
+        void PlaceBlocks()
+        {
+            var data = sim.BrainData;
+            var behaviors = new List<OvBlock>();
+            foreach (var ob in ovBlocks) if (ob.B != null) behaviors.Add(ob);
+            // par défaut : rangés par catégorie, deux colonnes
+            behaviors.Sort((a, b) => GroupIndex(a.Id).CompareTo(GroupIndex(b.Id)));
+            float colY0 = 48f, colY1 = 48f;
+            int k = 0;
+            foreach (var ob in behaviors)
+            {
+                var saved = GraphEditing.FindLayout(data, ob.Id);
+                if (saved != null) { ob.Pos = new Vector2(saved.x, saved.y); continue; }
+                bool left = k++ % 2 == 0;
+                ob.Pos = new Vector2(left ? 320f : 624f, left ? colY0 : colY1);
+                if (left) colY0 += Snap(ob.H + 56f); else colY1 += Snap(ob.H + 56f);
+            }
+            float maxRight = 0f, maxBottom = 0f;
+            foreach (var ob in behaviors) { maxRight = Mathf.Max(maxRight, ob.Pos.x + BW); maxBottom = Mathf.Max(maxBottom, ob.Pos.y + ob.H); }
+            var p = ovById[BrainRuntime.PerceptionId];
+            var sp = GraphEditing.FindLayout(data, p.Id);
+            p.Pos = sp != null ? new Vector2(sp.x, sp.y) : new Vector2(24f, 64f);
+            var m = ovById[BrainRuntime.MotorId];
+            var sm = GraphEditing.FindLayout(data, m.Id);
+            m.Pos = sm != null ? new Vector2(sm.x, sm.y) : new Vector2(Snap(Mathf.Max(maxRight, 832f) + 128f), 160f);
+            foreach (var ob in ovBlocks) ob.Pos = new Vector2(Snap(ob.Pos.x), Snap(ob.Pos.y));
+            UpdateCanvasExtent();
+        }
+
+        void UpdateCanvasExtent()
+        {
+            float w = 0f, h = 0f;
+            foreach (var ob in ovBlocks) { w = Mathf.Max(w, ob.Pos.x + BW); h = Mathf.Max(h, ob.Pos.y + ob.H); }
+            ovCanvasSize = new Vector2(Mathf.Max(1200f, w + 200f), Mathf.Max(800f, h + 160f));
+            SetCanvasSize(ovCanvasSize.x, ovCanvasSize.y);
+        }
+
+        static float Snap(float v) => Mathf.Round(v / Grid) * Grid;
+
+        int GroupIndex(string instance)
+        {
+            var gs = sim.BrainData.groups;
+            if (gs != null)
+                for (int i = 0; i < gs.Length; i++)
+                    if (gs[i] != null && gs[i].members != null && System.Array.IndexOf(gs[i].members, instance) >= 0) return i;
+            return 999;
+        }
+
+        GroupData GroupOf(string instance) => GraphEditing.GroupOf(sim.BrainData, instance);
+
+        static Color GroupColor(GroupData g) => g != null ? Simulation.Visuals.Hex(g.color, HudView.Accent) : new Color(0.5f, 0.53f, 0.6f);
+
+        // ---------- Éléments d'un bloc ----------
+
+        static VisualElement Abs(VisualElement parent, float x, float y, float w, float h)
+        {
+            var e = new VisualElement();
+            e.style.position = Position.Absolute;
+            e.style.left = x; e.style.top = y; e.style.width = w; e.style.height = h;
+            parent?.Add(e);
+            return e;
+        }
+
+        static Label AbsText(VisualElement parent, string t, float x, float y, float w, float h, int size, bool bold, Color c, TextAnchor anchor = TextAnchor.MiddleLeft)
+        {
+            var l = HudView.Text(t, size, bold, c);
+            l.pickingMode = PickingMode.Ignore;
+            l.style.position = Position.Absolute;
+            l.style.left = x; l.style.top = y; l.style.width = w; l.style.height = h;
+            l.style.marginTop = l.style.marginBottom = l.style.marginLeft = l.style.marginRight = 0;
+            l.style.paddingTop = l.style.paddingBottom = l.style.paddingLeft = l.style.paddingRight = 0;
+            l.style.unityTextAlign = anchor;
+            l.style.overflow = Overflow.Hidden;
+            l.style.whiteSpace = WhiteSpace.NoWrap;
+            parent.Add(l);
+            return l;
+        }
+
+        static void Border(VisualElement e, float w, Color c)
+        {
+            e.style.borderTopWidth = e.style.borderBottomWidth = e.style.borderLeftWidth = e.style.borderRightWidth = w;
+            SetBorder(e, c);
+        }
+
+        void BuildBlockElement(OvBlock ob)
+        {
+            var box = Abs(nodeLayer, ob.Pos.x, ob.Pos.y, BW, ob.H);
+            box.style.backgroundColor = CBlock;
+            HudView.Radius(box, 7);
+            Border(box, 1f, Off);
+            box.pickingMode = PickingMode.Position;
+            ob.Box = box;
+            const float o = 1f; // les positions absolues partent de l'intérieur de la bordure
+
+            var group = ob.B != null ? GroupOf(ob.Id) : null;
+            var gcol = ob.B != null ? GroupColor(group) : new Color(0.55f, 0.58f, 0.65f);
+            var head = Abs(box, 0f, 0f, BW - 2f, BHead - 2f);
+            head.style.backgroundColor = new Color(gcol.r * 0.28f, gcol.g * 0.28f, gcol.b * 0.28f, 1f);
+            head.style.borderTopLeftRadius = head.style.borderTopRightRadius = 6;
+            string title = ob.B != null ? ob.B.Name : ob.Id == BrainRuntime.MotorId ? "Couche motrice" : "Perceptions";
+            string sub = ob.B != null ? (group != null ? group.name : "Sans catégorie") : ob.Id == BrainRuntime.MotorId ? "commandes → corps" : "capteurs → signaux";
+            AbsText(box, title, 16f, 3f, BW - 24f, 16f, 12, true, HudView.TextColor);
+            var subL = AbsText(box, sub, 16f, 20f, 110f, 14f, 10, false, ob.B != null ? gcol : HudView.DimText);
+            subL.style.color = ob.B != null ? Color.Lerp(gcol, Color.white, 0.35f) : HudView.DimText;
+
+            Label stateL = null; VisualElement bar = null; Label actL = null;
+            if (ob.B != null)
+            {
+                stateL = AbsText(box, "", BW - 98f, 20f, 88f, 14f, 10, true, HudView.DimText, TextAnchor.MiddleRight);
+                Abs(box, 8f, 37f, BW - 52f, 3f).style.backgroundColor = new Color(0.25f, 0.27f, 0.32f);
+                bar = Abs(box, 8f, 37f, 0f, 3f);
+                actL = AbsText(box, "", BW - 42f, 32f, 34f, 12f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
+                // prise du bandeau : reset (et cibles « comportement entier »)
+                AddSocket(ob, null, new Vector2(0f, 16f), "↺", CReset, false, GraphEditing.TargetKind.Reset, 14f, true,
+                          "Reset : une intensité qui franchit le seuil remet à zéro l'état interne de ce comportement");
+            }
+
+            for (int i = 0; i < ob.Rows.Count; i++)
+            {
+                var r = ob.Rows[i];
+                float cy = BHead + 12f + i * BRow - o;
+                r.Band = Abs(box, 0f, cy - 11f, BW - 2f, 22f);
+                r.Band.pickingMode = PickingMode.Ignore;
+                if (r.IsSensor)
+                {
+                    int count = 0;
+                    var list = new List<string>();
+                    foreach (var n in ob.B.Nodes) if (n.Def.Type == "sense") { count++; list.Add(n.Data.signal); }
+                    r.Text = AbsText(box, "Capteurs", 14f, cy - 8f, 100f, 16f, 10, false, HudView.DimText);
+                    r.Value = AbsText(box, count + (count > 1 ? " lectures" : " lecture"), BW - 100f, cy - 8f, 88f, 16f, 10, false, HudView.DimText, TextAnchor.MiddleRight);
+                    var dot = Abs(box, -4f - o, cy - 4f, 8f, 8f);
+                    HudView.Radius(dot, 4); Border(dot, 1.2f, CPerception); dot.style.backgroundColor = CBlock;
+                    dot.tooltip = "Lit : " + string.Join(", ", list) + ". Les perceptions se règlent dans le graphe interne.";
+                    continue;
+                }
+                if (r.IsOutput)
+                {
+                    r.Text = AbsText(box, r.Label, 14f, cy - 8f, BW - 100f, 16f, 11, false, HudView.TextColor);
+                    r.Value = AbsText(box, "", BW - 90f, cy - 8f, 76f, 16f, 10, false, HudView.DimText, TextAnchor.MiddleRight);
+                    if (ob.B != null)
+                        AddSocket(ob, r.Key, new Vector2(0f, cy + o), "−", CInhibit, false, GraphEditing.TargetKind.InhibitOutput, 12f, true,
+                                  "Inhibition de la sortie « " + r.Label + " » : tant qu'elle est active, cette sortie est bloquée");
+                    AddSocket(ob, r.Key, new Vector2(BW, cy + o), null, CNormal, true, default, 11f, false,
+                              "Sortie « " + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ") : tirer vers une prise compatible");
+                }
+                else if (r.IsInput)
+                {
+                    bool motor = ob.Id == BrainRuntime.MotorId;
+                    float tx = motor ? 14f : 30f;
+                    r.Text = AbsText(box, r.Label, tx, cy - 8f, BW - tx - 84f, 16f, 11, false, HudView.TextColor);
+                    r.Value = AbsText(box, "", BW - 96f, cy - 8f, 84f, 16f, 10, false, HudView.DimText, TextAnchor.MiddleRight);
+                    AddSocket(ob, r.Key, new Vector2(0f, cy + o), null, CNormal, false, motor ? GraphEditing.TargetKind.Motor : GraphEditing.TargetKind.Input, 11f, false,
+                              (motor ? "Canal « " : "Entrée « ") + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ")");
+                    if (!motor)
+                        AddSocket(ob, r.Key, new Vector2(19f, cy + o), "S", CSuppress, false, GraphEditing.TargetKind.SuppressInput, 13f, true,
+                                  "Suppression de l'entrée « " + r.Label + " » : la valeur reçue ici remplace celle que l'entrée recevait");
+                }
+            }
+
+            // sélection et déplacement par le bandeau
+            box.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button != 0) return;
+                e.StopPropagation();
+                selectedBlock = ob.Id;
+                selectedLink = null;
+                BuildInspector();
+                if (box.WorldToLocal(e.position).y > BHead) return;
+                dragBlock = ob;
+                dragBlockStart = ob.Pos;
+                dragPointerStart = e.position;
+                dragBlockMoved = false;
+                box.CapturePointer(e.pointerId);
+            });
+            box.RegisterCallback<PointerMoveEvent>(e =>
+            {
+                if (dragBlock != ob || !box.HasPointerCapture(e.pointerId)) return;
+                var d = (Vector2)e.position - dragPointerStart;
+                if (!dragBlockMoved && d.magnitude < 4f) return;
+                dragBlockMoved = true;
+                var np = new Vector2(Mathf.Max(8f, Snap(dragBlockStart.x + d.x)), Mathf.Max(8f, Snap(dragBlockStart.y + d.y)));
+                if (np == ob.Pos) return;
+                ob.Pos = np;
+                box.style.left = np.x; box.style.top = np.y;
+                RerouteOf(ob);
+                DrawZones();
+            });
+            box.RegisterCallback<PointerUpEvent>(e =>
+            {
+                if (dragBlock != ob) return;
+                if (box.HasPointerCapture(e.pointerId)) box.ReleasePointer(e.pointerId);
+                dragBlock = null;
+                if (!dragBlockMoved) return;
+                GraphEditing.SetLayout(sim.BrainData, ob.Id, ob.Pos.x, ob.Pos.y);
+                UpdateCanvasExtent();
+                RerouteAll();
+                DrawZones();
+            });
+
+            if (ob.B != null)
+            {
+                var beh = ob.B;
+                updaters.Add(() =>
+                {
+                    var st = StateOf(beh);
+                    stateL.text = st.text;
+                    stateL.style.color = st.color;
+                    bar.style.width = (BW - 52f) * Mathf.Clamp01(beh.RawActivation);
+                    bar.style.backgroundColor = st.color;
+                    actL.text = F(beh.RawActivation);
+                    SetBorder(box, ob.Id == selectedBlock ? Selected : beh.State == BehaviorState.Contributing ? Color.Lerp(Off, COk, 0.6f) : Off);
+                    box.style.opacity = beh.Enabled ? 1f : 0.5f;
+                });
+            }
+            else
+                updaters.Add(() => SetBorder(box, ob.Id == selectedBlock ? Selected : Off));
+        }
+
+        Sock AddSocket(OvBlock ob, string node, Vector2 center, string symbol, Color c, bool output, GraphEditing.TargetKind kind, float size, bool square, string tip)
+        {
+            var el = Abs(ob.Box, center.x - 1f - size / 2f, center.y - 1f - size / 2f, size, size);
+            HudView.Radius(el, square && symbol == "S" ? 3f : size / 2f);
+            Border(el, 1.5f, c);
+            el.style.backgroundColor = CBlock;
+            el.pickingMode = PickingMode.Position;
+            el.tooltip = tip;
+            if (symbol != null)
+            {
+                var t = AbsText(el, symbol, -2f, -2f, size, size, symbol == "S" ? 9 : 11, true, c, TextAnchor.MiddleCenter);
+                t.style.left = -1.5f; t.style.top = -1.5f;
+            }
+            var s = new Sock { El = el, Block = ob, Node = node, IsOutput = output, Kind = kind, Base = c };
+            el.userData = s;
+            ovSocks.Add(s);
+            if (output)
+            {
+                el.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    e.StopPropagation();
+                    dragSock = s;
+                    dragPoint = canvas.WorldToLocal(e.position);
+                    hoverSock = null;
+                    el.CapturePointer(e.pointerId);
+                    HighlightTargets();
+                    Show("Relâche sur une prise verte. Source : " + EndpointName(ob, node) + " (" + GraphEditing.TypeLabel(RowType(ob, node)) + ").");
+                });
+                el.RegisterCallback<PointerMoveEvent>(e =>
+                {
+                    if (dragSock != s || !el.HasPointerCapture(e.pointerId)) return;
+                    dragPoint = canvas.WorldToLocal(e.position);
+                    var picked = el.panel.Pick(e.position);
+                    Sock target = null;
+                    for (var p = picked; p != null; p = p.parent)
+                        if (p.userData is Sock ts && !ts.IsOutput) { target = ts; break; }
+                    if (target != hoverSock)
+                    {
+                        hoverSock = target;
+                        hoverError = target != null ? CheckTarget(s, target) : null;
+                        if (target == null) Show("Relâche sur une prise verte. Source : " + EndpointName(ob, node) + ".");
+                        else if (hoverError == null) Show("Relâcher crée : " + KindLabel(KindForTarget(target)).ToLowerInvariant() + " vers " + EndpointName(target.Block, target.Node) + ".");
+                        else Show("Refusé : " + hoverError);
+                        HighlightTargets();
+                    }
+                    cableLayer.MarkDirtyRepaint();
+                });
+                el.RegisterCallback<PointerUpEvent>(e =>
+                {
+                    if (dragSock != s) return;
+                    if (el.HasPointerCapture(e.pointerId)) el.ReleasePointer(e.pointerId);
+                    var target = hoverSock;
+                    dragSock = null;
+                    hoverSock = null;
+                    ClearHighlights();
+                    cableLayer.MarkDirtyRepaint();
+                    if (target == null) { Show("Tirage annulé."); return; }
+                    var d = GraphEditing.AddCable(sim.Brain, EndpointOf(s), EndpointOf(target), target.Kind, out string err);
+                    if (d == null) { Show("Câble refusé, rien n'a changé : " + err); return; }
+                    selectedLink = d;
+                    selectedBlock = null;
+                    Show("Câble créé : " + KindLabel(d.target == BrainRuntime.MotorId ? "motor" : d.type).ToLowerInvariant() + ". Il agit dès le pas suivant.");
+                    sim.ApplyEdit(true);
+                });
+            }
+            return s;
+        }
+
+        static string RowType(OvBlock ob, string key)
+        {
+            int i = ob.IndexOf(key ?? BrainRuntime.ActivationNode);
+            return i >= 0 ? ob.Rows[i].Type : null;
+        }
+
+        static GraphEditing.Endpoint EndpointOf(Sock s)
+        {
+            string node = s.Node == BrainRuntime.ActivationNode && s.IsOutput ? "" : s.Node;
+            return new GraphEditing.Endpoint(s.Block.Id, node);
+        }
+
+        string CheckTarget(Sock from, Sock to)
+        {
+            if (to.Block.Id == BrainRuntime.PerceptionId) return "Les perceptions ne reçoivent pas de câble.";
+            return GraphEditing.CanConnect(sim.Brain, EndpointOf(from), EndpointOf(to), to.Kind);
+        }
+
+        static string KindForTarget(Sock t)
+        {
+            switch (t.Kind)
+            {
+                case GraphEditing.TargetKind.Motor: return "motor";
+                case GraphEditing.TargetKind.Input: return "normal";
+                case GraphEditing.TargetKind.SuppressInput: return "suppress";
+                case GraphEditing.TargetKind.InhibitOutput: return "inhibit";
+                case GraphEditing.TargetKind.Reset: return "reset";
+                case GraphEditing.TargetKind.Modulate: return "modulate";
+            }
+            return "normal";
+        }
+
+        string EndpointName(OvBlock ob, string key)
+        {
+            string bn = ob.B != null ? ob.B.Name : ob.Id == BrainRuntime.MotorId ? "Couche motrice" : "Perceptions";
+            if (string.IsNullOrEmpty(key)) return bn;
+            int i = ob.IndexOf(key);
+            return bn + " · " + (i >= 0 ? ob.Rows[i].Label : key);
+        }
+
+        void HighlightTargets()
+        {
+            foreach (var s in ovSocks)
+            {
+                if (s.IsOutput) { s.El.style.opacity = s == dragSock ? 1f : 0.35f; continue; }
+                bool ok = dragSock != null && CheckTarget(dragSock, s) == null;
+                SetBorder(s.El, ok ? COk : s.Base);
+                float w = s == hoverSock ? 3f : ok ? 2.2f : 1.5f;
+                s.El.style.borderTopWidth = s.El.style.borderBottomWidth = s.El.style.borderLeftWidth = s.El.style.borderRightWidth = w;
+                s.El.style.opacity = ok ? 1f : 0.25f;
+            }
+        }
+
+        void ClearHighlights()
+        {
+            foreach (var s in ovSocks)
+            {
+                SetBorder(s.El, s.Base);
+                s.El.style.borderTopWidth = s.El.style.borderBottomWidth = s.El.style.borderLeftWidth = s.El.style.borderRightWidth = 1.5f;
+                s.El.style.opacity = 1f;
+            }
+        }
+
+        // ---------- Câbles ----------
+
+        OvCable CableFor(LinkRuntime l)
+        {
+            var d = l.Data;
+            var c = new OvCable { L = l, Kind = KindOf(l) };
+            // source
+            if (l.IsPerception) { c.From = ovById[BrainRuntime.PerceptionId]; c.FromKey = d.sourceNode; }
+            else
+            {
+                if (!ovById.TryGetValue(d.source ?? "", out c.From)) return null;
+                c.FromKey = string.IsNullOrEmpty(d.sourceNode) ? BrainRuntime.ActivationNode : d.sourceNode;
+                if (c.From.IndexOf(c.FromKey) < 0) c.FromKey = BrainRuntime.ActivationNode; // nœud interne quelconque (ancien format)
+            }
+            // cible
+            if (l.IsMotor) { c.To = ovById[BrainRuntime.MotorId]; c.ToKey = d.targetPort; if (c.To.IndexOf(c.ToKey) < 0) return null; return c; }
+            if (!ovById.TryGetValue(d.target ?? "", out c.To)) return null;
+            string tn = d.targetNode;
+            if (!string.IsNullOrEmpty(tn) && string.IsNullOrEmpty(d.targetPort) && c.To.IndexOf(tn) >= 0)
+            {
+                c.ToKey = tn;
+                c.ToSuppress = d.type == "suppress" && c.To.Rows[c.To.IndexOf(tn)].IsInput;
+            }
+            else c.ToHeader = true; // comportement entier, ou entrée interne d'un nœud (ancien format)
+            return c;
+        }
+
+        void BuildCableDecor(OvCable c)
+        {
+            string sym = CableSymbol(c.Kind);
+            var col = CableColor(c.Kind);
+            if (sym != null)
+            {
+                c.Marker = Abs(nodeLayer, 0f, 0f, 15f, 15f);
+                c.Marker.pickingMode = PickingMode.Ignore;
+                HudView.Radius(c.Marker, 7.5f);
+                Border(c.Marker, 1.5f, col);
+                c.Marker.style.backgroundColor = CBlock;
+                c.MarkerText = AbsText(c.Marker, sym, -1.5f, -1.5f, 15f, 15f, sym == "S" ? 9 : 11, true, col, TextAnchor.MiddleCenter);
+            }
+            if (c.Kind != "perception")
+            {
+                c.Tag = AbsText(nodeLayer, "", 0f, 0f, 76f, 14f, 9, true, col, TextAnchor.MiddleCenter);
+                c.Tag.style.backgroundColor = new Color(0.08f, 0.09f, 0.11f, 0.92f);
+                HudView.Radius(c.Tag, 3);
+            }
+        }
+
+        Vector2 StartOf(OvCable c)
+        {
+            int i = c.From.IndexOf(c.FromKey);
+            return new Vector2(c.From.Pos.x + BW, c.From.RowY(Mathf.Max(0, i)));
+        }
+
+        Vector2 EndOf(OvCable c)
+        {
+            if (c.ToHeader || c.ToKey == null) return new Vector2(c.To.Pos.x, c.To.Pos.y + 16f);
+            int i = c.To.IndexOf(c.ToKey);
+            return new Vector2(c.To.Pos.x, c.To.RowY(Mathf.Max(0, i)));
+        }
+
+        bool Visible(OvCable c) => !hiddenKinds.Contains(c.Kind);
+
+        void RerouteAll()
+        {
+            var router = new Router(ovCanvasSize, ovBlocks);
+            string[] order = { "motor", "normal", "perception", "inhibit", "suppress", "reset", "modulate" };
+            foreach (var k in order)
+                foreach (var c in ovCables)
+                    if (c.Kind == k && Visible(c)) { c.Pts = router.Route(StartOf(c), EndOf(c)); router.Mark(c.Pts); }
+            foreach (var c in ovCables) PlaceDecor(c);
+            cableLayer?.MarkDirtyRepaint();
+        }
+
+        void RerouteOf(OvBlock ob)
+        {
+            var router = new Router(ovCanvasSize, ovBlocks);
+            foreach (var c in ovCables) if (Visible(c) && c.From != ob && c.To != ob) router.Mark(c.Pts);
+            foreach (var c in ovCables)
+                if (Visible(c) && (c.From == ob || c.To == ob)) { c.Pts = router.Route(StartOf(c), EndOf(c)); router.Mark(c.Pts); PlaceDecor(c); }
+            cableLayer.MarkDirtyRepaint();
+        }
+
+        void PlaceDecor(OvCable c)
+        {
+            bool vis = Visible(c) && c.Pts.Count > 1;
+            if (c.Marker != null)
+            {
+                c.Marker.style.display = vis ? DisplayStyle.Flex : DisplayStyle.None;
+                if (vis)
+                {
+                    var e = c.Pts[c.Pts.Count - 1];
+                    c.Marker.style.left = e.x - 18f - 7.5f;
+                    c.Marker.style.top = e.y - 7.5f;
+                }
+            }
+            if (c.Tag != null && vis)
+            {
+                var m = LongestMid(c.Pts);
+                c.Tag.style.left = m.x - 38f;
+                c.Tag.style.top = m.y - 16f;
+            }
+            if (c.Tag != null && !vis) c.Tag.style.display = DisplayStyle.None;
+        }
+
+        static Vector2 LongestMid(List<Vector2> p)
+        {
+            float best = -1f; var m = p[0];
+            for (int i = 1; i < p.Count; i++)
+            {
+                float l = (p[i] - p[i - 1]).magnitude;
+                if (l > best) { best = l; m = (p[i] + p[i - 1]) * 0.5f; }
+            }
+            return m;
+        }
+
+        // ---------- État en direct ----------
+
+        bool CableLive(OvCable c)
+        {
+            if (c.L != null) return c.L.Active;
+            return c.SenseNode != null && Mathf.Abs(c.SenseNode.Output) > 0.02f && c.SenseNode.Behavior.Enabled;
+        }
+
+        bool Related(OvCable c)
+        {
+            if (selectedLink != null) return c.L != null && c.L.Data == selectedLink;
+            if (selectedBlock != null) return c.From.Id == selectedBlock || c.To.Id == selectedBlock;
+            return true;
+        }
+
+        string CableValue(OvCable c)
+        {
+            var l = c.L;
+            if (l == null) return "";
+            if (l.SourceNode != null && l.SourceNode.Def.IsAction)
+            {
+                var n = l.SourceNode;
+                var v = n.ActionValues;
+                switch (n.Def.Channel)
+                {
+                    case "move": return v.Length > 1 ? "v" + F(v[1]) + " " + Deg(v[0]) : F(n.RawActivation);
+                    case "look": return v.Length > 0 ? Deg(v[0]) : F(n.RawActivation);
+                    case "turn": return v.Length > 0 ? F(v[0]) + " rad/s" : F(n.RawActivation);
+                }
+                return F(n.RawActivation);
+            }
+            string t = RowType(c.From, c.FromKey);
+            return t == "dir" ? Deg(l.SourceValue) : F(l.SourceValue);
+        }
+
+        static string Deg(float rad) => Mathf.RoundToInt(rad * Mathf.Rad2Deg) + "°";
+
+        (string text, Color color) StateOf(BehaviorRuntime b)
+        {
+            string flags = "";
+            bool sup = false, inh = b.ActivationBlocked || b.Blocked != BlockState.None;
+            foreach (var n in b.Nodes)
+            {
+                if (n.Def.IsPortIn && n.ExternalSuppressed) sup = true;
+                if (n.OutputBlock != BlockState.None) inh = true;
+            }
+            if (sup) flags += " S";
+            if (inh) flags += " −";
+            switch (b.State)
+            {
+                case BehaviorState.Disabled: return ("Désactivé", HudView.DimText);
+                case BehaviorState.Inactive: return ("Inactif" + flags, HudView.DimText);
+                case BehaviorState.Contributing: return ("Contribue" + flags, COk);
+                case BehaviorState.Inhibited: return ("Inhibé" + flags, CInhibit);
+                case BehaviorState.Suppressed: return ("Bloqué" + flags, CInhibit);
+            }
+            return ("Actif" + flags, HudView.Accent);
+        }
+
+        void UpdateOverview()
+        {
+            var brain = sim.Brain;
+            foreach (var ob in ovBlocks)
+            {
+                foreach (var r in ob.Rows)
+                {
+                    if (r.Value == null || r.IsSensor) continue;
+                    var band = Color.clear;
+                    string v = "";
+                    var vc = HudView.DimText;
+                    if (ob.Id == BrainRuntime.PerceptionId)
+                    {
+                        float x = sim.Board.Get(r.Key);
+                        v = r.Type == "dir" ? Deg(x) : F(x);
+                        r.Text.text = ShortSignal(r.Key);
+                        r.Text.tooltip = r.Key;
+                    }
+                    else if (ob.Id == BrainRuntime.MotorId)
+                    {
+                        brain.Commands.TryGetValue(r.Key, out var cmd);
+                        v = cmd != null && cmd.Active ? ShortCommand(r.Key, cmd) : "—";
+                        r.Text.text = r.Label + "  ·  " + Combiners.Get(brain.RuleOf(r.Key)).Label.ToLowerInvariant();
+                        if (cmd != null && cmd.Active) vc = HudView.TextColor;
+                    }
+                    else if (r.Key == BrainRuntime.ActivationNode)
+                    {
+                        v = ob.B.ActivationBlocked ? "bloquée" : F(ob.B.RawActivation);
+                        if (ob.B.ActivationBlocked) { band = new Color(CInhibit.r, CInhibit.g, CInhibit.b, 0.12f); vc = CInhibit; }
+                    }
+                    else if (r.Node != null)
+                    {
+                        var n = r.Node;
+                        if (r.IsInput)
+                        {
+                            if (n.ExternalSuppressed) { v = Fmt(r.Type, n.ExternalValue) + " ← S"; band = new Color(CSuppress.r, CSuppress.g, CSuppress.b, 0.14f); vc = CSuppress; }
+                            else if (n.ExternalSet) { v = Fmt(r.Type, n.ExternalValue); vc = HudView.TextColor; }
+                            else v = Fmt(r.Type, n.InternalValue) + " int.";
+                        }
+                        else
+                        {
+                            bool blocked = n.OutputBlock != BlockState.None || (n.Def.IsAction && ob.B.Blocked != BlockState.None);
+                            float s = n.Def.IsAction ? n.RawActivation : (n.Strength >= 0f ? n.Strength : ob.B.RawActivation);
+                            if (blocked && (n.Def.IsAction ? n.RawActivation > 0.001f : true)) { v = "bloquée"; band = new Color(CInhibit.r, CInhibit.g, CInhibit.b, 0.12f); vc = CInhibit; }
+                            else if (n.Def.IsAction) v = n.RawActivation > 0.001f ? ActionText(n) : "—";
+                            else v = Fmt(r.Type, n.Output);
+                            if (!blocked && s > BrainRuntime.SignalOn) vc = HudView.TextColor;
+                        }
+                    }
+                    r.Value.text = v;
+                    r.Value.style.color = vc;
+                    r.Band.style.backgroundColor = band;
+                }
+            }
+            foreach (var c in ovCables)
+            {
+                if (c.Marker != null)
+                {
+                    bool live = CableLive(c) && Visible(c);
+                    var col = CableColor(c.Kind);
+                    c.Marker.style.backgroundColor = live ? col : CBlock;
+                    c.MarkerText.style.color = live ? CBlock : col;
+                    c.Marker.style.opacity = Related(c) ? 1f : 0.15f;
+                }
+                if (c.Tag != null)
+                {
+                    bool show = Visible(c) && c.Pts.Count > 1 && (CableLive(c) || (Related(c) && (selectedBlock != null || selectedLink != null)));
+                    c.Tag.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+                    if (show) c.Tag.text = CableLive(c) ? CableValue(c) : "inactif";
+                    c.Tag.style.color = CableLive(c) ? CableColor(c.Kind) : HudView.DimText;
+                }
+            }
+            cableLayer.MarkDirtyRepaint();
+        }
+
+        static string ShortSignal(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Length <= 20 ? s : "…" + s.Substring(s.Length - 19);
+        }
+
+        static string Fmt(string type, float v) => type == "dir" ? Deg(v) : F(v);
+
+        static string ActionText(NodeRuntime n)
+        {
+            var v = n.ActionValues;
+            switch (n.Def.Channel)
+            {
+                case "move": return v.Length > 1 ? "v" + F(v[1]) + " " + Deg(v[0]) : F(n.RawActivation);
+                case "look": return v.Length > 0 ? Deg(v[0]) : F(n.RawActivation);
+                case "turn": return v.Length > 0 ? F(v[0]) : F(n.RawActivation);
+            }
+            return F(n.RawActivation);
+        }
+
+        static string ShortCommand(string channel, ChannelCommand c)
+        {
+            switch (channel)
+            {
+                case "move": return c.Values[1] < 0.01f ? "arrêt" : "v" + F(c.Values[1]) + " " + Deg(c.Values[0]);
+                case "look": return Deg(c.Values[0]);
+                case "turn": return F(c.Values[0]);
+                case "eat": return c.Strength >= 0.5f ? "oui" : "faible";
+            }
+            return "";
+        }
+
+        // ---------- Zones des catégories ----------
+
+        void DrawZones()
+        {
+            if (zoneLayer == null) return;
+            zoneLayer.Clear();
+            if (!showZones || sim.BrainData.groups == null) return;
+            foreach (var g in sim.BrainData.groups)
+            {
+                if (g == null || g.members == null) continue;
+                float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+                int n = 0;
+                foreach (var m in g.members)
+                {
+                    if (!ovById.TryGetValue(m, out var ob)) continue;
+                    n++;
+                    x0 = Mathf.Min(x0, ob.Pos.x); y0 = Mathf.Min(y0, ob.Pos.y);
+                    x1 = Mathf.Max(x1, ob.Pos.x + BW); y1 = Mathf.Max(y1, ob.Pos.y + ob.H);
+                }
+                if (n == 0) continue;
+                var col = GroupColor(g);
+                var z = Abs(zoneLayer, x0 - 16f, y0 - 30f, x1 - x0 + 32f, y1 - y0 + 46f);
+                z.pickingMode = PickingMode.Ignore;
+                z.style.backgroundColor = new Color(col.r, col.g, col.b, 0.06f);
+                HudView.Radius(z, 12);
+                Border(z, 1f, new Color(col.r, col.g, col.b, 0.45f));
+                AbsText(z, g.name, 10f, 5f, 200f, 16f, 11, true, Color.Lerp(col, Color.white, 0.3f));
+            }
+        }
+
+        // ---------- Dessin des câbles ----------
+
+        void DrawCables(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            p.lineJoin = LineJoin.Round;
+            p.lineCap = LineCap.Butt;
+            float t = Time.unscaledTime;
+            // inactifs, puis actifs, puis ceux qui concernent la sélection
+            for (int pass = 0; pass < 3; pass++)
+                foreach (var c in ovCables)
+                {
+                    if (!Visible(c) || c.Pts.Count < 2) continue;
+                    bool live = CableLive(c);
+                    bool rel = Related(c) && (selectedBlock != null || selectedLink != null);
+                    int want = rel ? 2 : live ? 1 : 0;
+                    if (want != pass) continue;
+                    var col = CableColor(c.Kind);
+                    float alpha = Related(c) ? (live ? 1f : 0.5f) : 0.12f;
+                    col.a = alpha;
+                    float w = (c.Kind == "perception" ? 1.2f : 1.8f) + (live ? 1.4f : 0f) + (selectedLink != null && c.L != null && c.L.Data == selectedLink ? 1f : 0f);
+                    StrokePolyline(p, c.Pts, col, w, Dash(c.Kind), 0f);
+                    if (live && c.Kind != "perception" && Related(c))
+                        StrokePolyline(p, c.Pts, new Color(1f, 1f, 1f, 0.55f), 1.6f, new[] { 1.5f, 12f }, -t * 40f);
+                    if (CableSymbol(c.Kind) == null && c.Kind != "perception")
+                    {
+                        var e = c.Pts[c.Pts.Count - 1];
+                        p.fillColor = col;
+                        p.BeginPath();
+                        p.MoveTo(e + new Vector2(-9f, -4f));
+                        p.LineTo(e + new Vector2(-2f, 0f));
+                        p.LineTo(e + new Vector2(-9f, 4f));
+                        p.ClosePath();
+                        p.Fill();
+                    }
+                }
+            // câble en cours de tirage
+            if (dragSock != null)
+            {
+                var a = SockCenter(dragSock);
+                float mx = Mathf.Max(a.x + 16f, (a.x + dragPoint.x) * 0.5f);
+                var pts = new List<Vector2> { a, new Vector2(mx, a.y), new Vector2(mx, dragPoint.y), dragPoint };
+                var col = hoverSock == null ? HudView.DimText : hoverError == null ? COk : CInhibit;
+                StrokePolyline(p, pts, col, 2f, new[] { 5f, 4f }, 0f);
+            }
+        }
+
+        Vector2 SockCenter(Sock s)
+        {
+            int i = s.Block.IndexOf(s.Node ?? BrainRuntime.ActivationNode);
+            return new Vector2(s.Block.Pos.x + (s.IsOutput ? BW : 0f), s.Node == null && !s.IsOutput ? s.Block.Pos.y + 16f : s.Block.RowY(Mathf.Max(0, i)));
+        }
+
+        static float[] Dash(string kind)
+        {
+            switch (kind)
+            {
+                case "suppress": return new[] { 7f, 4f };
+                case "reset": return new[] { 2f, 5f };
+                case "modulate": return new[] { 8f, 3f, 2f, 3f };
+                case "perception": return new[] { 1.5f, 4f };
+            }
+            return null;
+        }
+
+        static void StrokePolyline(Painter2D p, List<Vector2> pts, Color c, float width, float[] dash, float phase)
+        {
+            p.strokeColor = c;
+            p.lineWidth = width;
+            if (dash == null)
+            {
+                p.BeginPath();
+                p.MoveTo(pts[0]);
+                for (int i = 1; i < pts.Count; i++) p.LineTo(pts[i]);
+                p.Stroke();
+                return;
+            }
+            float period = 0f;
+            foreach (var d in dash) period += d;
+            float pos = ((phase % period) + period) % period; // position dans le motif
+            int di = 0;
+            while (pos >= dash[di]) { pos -= dash[di]; di = (di + 1) % dash.Length; }
+            float left = dash[di] - pos;
+            p.BeginPath();
+            for (int i = 1; i < pts.Count; i++)
+            {
+                var a = pts[i - 1]; var b = pts[i];
+                float len = (b - a).magnitude;
+                if (len < 0.01f) continue;
+                var dir = (b - a) / len;
+                float s = 0f;
+                while (s < len)
+                {
+                    float step = Mathf.Min(left, len - s);
+                    if (di % 2 == 0) { p.MoveTo(a + dir * s); p.LineTo(a + dir * (s + step)); }
+                    s += step;
+                    left -= step;
+                    if (left <= 0.001f) { di = (di + 1) % dash.Length; left = dash[di]; }
+                }
+            }
+            p.Stroke();
+        }
+
+        /// <summary>Clic dans la toile de la vue générale : sélection du câble le plus proche (à 6 px près).</summary>
+        bool PickCable(Vector2 local)
+        {
+            OvCable best = null;
+            float bestD = 6f;
+            foreach (var c in ovCables)
+            {
+                if (c.L == null || !Visible(c)) continue;
+                for (int i = 1; i < c.Pts.Count; i++)
+                {
+                    float d = DistToSegment(local, c.Pts[i - 1], c.Pts[i]);
+                    if (d < bestD) { bestD = d; best = c; }
+                }
+            }
+            if (best == null) return false;
+            selectedLink = best.L.Data;
+            selectedBlock = null;
+            BuildInspector();
+            return true;
+        }
+
+        static float DistToSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            var ab = b - a;
+            float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+            return (p - (a + ab * t)).magnitude;
+        }
+
+        // ---------- Barre de filtres ----------
+
+        void BuildFilterBar(VisualElement bar)
+        {
+            bar.Clear();
+            for (int i = 0; i < FilterKeys.Length; i++)
+            {
+                string k = FilterKeys[i];
+                Button b = null;
+                b = HudView.Btn(FilterLabels[i], () =>
+                {
+                    if (!hiddenKinds.Remove(k)) hiddenKinds.Add(k);
+                    RerouteAll();
+                    foreach (var c in ovCables) PlaceDecor(c);
+                    BuildFilterBar(bar);
+                });
+                b.style.height = 20; b.style.fontSize = 11;
+                b.style.color = CableColor(k);
+                b.style.opacity = hiddenKinds.Contains(k) ? 0.4f : 1f;
+                b.tooltip = hiddenKinds.Contains(k) ? "Afficher ces câbles" : "Masquer ces câbles";
+                bar.Add(b);
+            }
+            var z = HudView.Btn(showZones ? "Zones ✓" : "Zones", () => { showZones = !showZones; DrawZones(); BuildFilterBar(bar); });
+            z.style.height = 20; z.style.fontSize = 11;
+            z.tooltip = "Afficher le cadre des catégories";
+            bar.Add(z);
+        }
+
+        // ---------- Routage orthogonal ----------
+        // Recherche de chemin A* sur une grille de 8 px : angles droits, coût des virages,
+        // blocs contournés avec une marge, câbles déjà posés rendus plus coûteux pour les écarter.
+
+        sealed class Router
+        {
+            readonly int gw, gh;
+            readonly bool[] blocked;
+            readonly float[] occ;
+            readonly float[] g;
+            readonly int[] from;
+            static readonly int[] DX = { 1, 0, -1, 0 }, DY = { 0, 1, 0, -1 };
+
+            public Router(Vector2 size, List<OvBlock> blocks)
+            {
+                gw = Mathf.CeilToInt(size.x / Grid) + 1;
+                gh = Mathf.CeilToInt(size.y / Grid) + 1;
+                blocked = new bool[gw * gh];
+                occ = new float[gw * gh];
+                g = new float[gw * gh * 4];
+                from = new int[gw * gh * 4];
+                foreach (var b in blocks)
+                {
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt((b.Pos.x - 12f) / Grid)), x1 = Mathf.Min(gw - 1, Mathf.CeilToInt((b.Pos.x + BW + 12f) / Grid));
+                    int y0 = Mathf.Max(0, Mathf.FloorToInt((b.Pos.y - 12f) / Grid)), y1 = Mathf.Min(gh - 1, Mathf.CeilToInt((b.Pos.y + b.H + 12f) / Grid));
+                    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) blocked[y * gw + x] = true;
+                }
+            }
+
+            int Cx(float x) => Mathf.Clamp(Mathf.RoundToInt(x / Grid), 0, gw - 1);
+            int Cy(float y) => Mathf.Clamp(Mathf.RoundToInt(y / Grid), 0, gh - 1);
+
+            public List<Vector2> Route(Vector2 a, Vector2 b)
+            {
+                int sx = Cx(a.x + 16f), sy = Cy(a.y), tx = Cx(b.x - 32f), ty = Cy(b.y);
+                var cells = AStar(sx, sy, tx, ty);
+                var pts = new List<Vector2> { a };
+                if (cells != null) foreach (var c in cells) pts.Add(new Vector2((c % gw) * Grid, (c / gw) * Grid));
+                else { float mx = (a.x + b.x) * 0.5f; pts.Add(new Vector2(mx, a.y)); pts.Add(new Vector2(mx, b.y)); }
+                pts.Add(b);
+                return Simplify(pts);
+            }
+
+            public void Mark(List<Vector2> pts)
+            {
+                if (pts == null) return;
+                for (int i = 1; i < pts.Count; i++)
+                {
+                    var a = pts[i - 1]; var b = pts[i];
+                    int steps = Mathf.Max(1, Mathf.RoundToInt(Mathf.Max(Mathf.Abs(b.x - a.x), Mathf.Abs(b.y - a.y)) / Grid));
+                    for (int k = 0; k <= steps; k++)
+                    {
+                        var q = Vector2.Lerp(a, b, k / (float)steps);
+                        occ[Cy(q.y) * gw + Cx(q.x)] += 1f;
+                    }
+                }
+            }
+
+            List<int> AStar(int sx, int sy, int tx, int ty)
+            {
+                System.Array.Fill(g, float.MaxValue);
+                System.Array.Fill(from, -1);
+                var heap = new List<(float k, int s)>();
+                int s0 = (sy * gw + sx) * 4;
+                g[s0] = 0f;
+                Push(heap, (Mathf.Abs(tx - sx) + Mathf.Abs(ty - sy), s0));
+                int end = -1, guard = 0;
+                while (heap.Count > 0 && guard++ < 120000)
+                {
+                    var (_, s) = Pop(heap);
+                    int d = s & 3, c = s >> 2, cx = c % gw, cy = c / gw;
+                    if (cx == tx && cy == ty) { end = s; break; }
+                    float gs = g[s];
+                    for (int nd = 0; nd < 4; nd++)
+                    {
+                        if (nd == ((d + 2) & 3)) continue;
+                        int nx = cx + DX[nd], ny = cy + DY[nd];
+                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+                        int nc = ny * gw + nx;
+                        if (blocked[nc] && !(nx == tx && ny == ty)) continue;
+                        float ng = gs + 1f + (nd != d ? 5f : 0f) + occ[nc] * 2.5f;
+                        int ns = nc * 4 + nd;
+                        if (ng < g[ns]) { g[ns] = ng; from[ns] = s; Push(heap, (ng + Mathf.Abs(tx - nx) + Mathf.Abs(ty - ny), ns)); }
+                    }
+                }
+                if (end < 0) return null;
+                var cells = new List<int>();
+                for (int s = end; s >= 0; s = from[s]) cells.Add(s >> 2);
+                cells.Reverse();
+                return cells;
+            }
+
+            static void Push(List<(float k, int s)> h, (float k, int s) v)
+            {
+                h.Add(v);
+                int i = h.Count - 1;
+                while (i > 0)
+                {
+                    int p = (i - 1) >> 1;
+                    if (h[p].k <= h[i].k) break;
+                    (h[p], h[i]) = (h[i], h[p]);
+                    i = p;
+                }
+            }
+
+            static (float k, int s) Pop(List<(float k, int s)> h)
+            {
+                var top = h[0];
+                var last = h[h.Count - 1];
+                h.RemoveAt(h.Count - 1);
+                if (h.Count > 0)
+                {
+                    h[0] = last;
+                    int i = 0;
+                    while (true)
+                    {
+                        int l = 2 * i + 1, r = l + 1, m = i;
+                        if (l < h.Count && h[l].k < h[m].k) m = l;
+                        if (r < h.Count && h[r].k < h[m].k) m = r;
+                        if (m == i) break;
+                        (h[m], h[i]) = (h[i], h[m]);
+                        i = m;
+                    }
+                }
+                return top;
+            }
+
+            static List<Vector2> Simplify(List<Vector2> p)
+            {
+                var o = new List<Vector2> { p[0] };
+                for (int i = 1; i < p.Count - 1; i++)
+                {
+                    var a = o[o.Count - 1]; var b = p[i]; var c = p[i + 1];
+                    if ((b - a).sqrMagnitude < 0.01f) continue;
+                    bool col = (Mathf.Approximately(a.x, b.x) && Mathf.Approximately(b.x, c.x)) || (Mathf.Approximately(a.y, b.y) && Mathf.Approximately(b.y, c.y));
+                    if (!col) o.Add(b);
+                }
+                o.Add(p[p.Count - 1]);
+                return o;
+            }
+        }
+    }
+}

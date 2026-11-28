@@ -20,6 +20,7 @@ namespace Creature.Brain
         public string type;      // voir NodeLibrary (sense, threshold, add, move, ...)
         public string label;     // texte affiché dans l'éditeur (optionnel)
         public string signal;    // pour les nœuds "sense" : nom du signal perçu
+        public string portType;  // pour les connecteurs (port_in, port_out) : "act", "val" ou "dir"
         public float x;          // position dans l'éditeur graphique
         public float y;
         public ParamData[] parameters = new ParamData[0]; // paramètres et valeurs par défaut des entrées non reliées
@@ -69,11 +70,18 @@ namespace Creature.Brain
     }
 
     /// <summary>
-    /// Interaction directe entre comportements.
-    /// type : "inhibit" (bloque), "suppress" (remplace), "modulate" (fait varier).
-    /// Source : l'activation d'un comportement (sourceNode vide) ou la sortie d'un nœud.
-    /// Cible : un comportement entier (targetNode vide), la sortie d'un nœud (targetPort vide)
-    /// ou une entrée précise d'un nœud.
+    /// Câble entre comportements (vue générale du cerveau).
+    /// type :
+    /// - "normal"   : transmet un signal à un connecteur d'entrée (nœud port_in), ou une commande
+    ///                à la couche motrice (target = "motor", targetPort = canal).
+    /// - "inhibit"  : bloque une SORTIE (nœud action ou port_out ; targetNode "@activation" = l'activation ;
+    ///                targetNode vide = toutes les sorties du comportement).
+    /// - "suppress" : remplace la valeur d'une ENTRÉE (nœud port_in, ou entrée précise d'un nœud).
+    /// - "reset"    : remet à zéro l'état interne du comportement cible quand la source franchit le seuil.
+    /// - "modulate" : multiplie l'activation ou une sortie par (1 + gain × source).
+    /// Source : l'activation d'un comportement (sourceNode vide), un nœud action, un nœud port_out,
+    /// ou une perception (source = "perception", sourceNode = nom du signal).
+    /// Chaque câble transporte une valeur et une intensité (0..1) : c'est l'intensité qui est comparée au seuil.
     /// </summary>
     [Serializable]
     public class LinkData
@@ -85,7 +93,7 @@ namespace Creature.Brain
         public string target;
         public string targetNode;
         public string targetPort;
-        public float threshold = 0.1f; // au-dessus : le lien agit (inhibit / suppress)
+        public float threshold = 0.1f; // au-dessus : le lien agit (inhibit / suppress / reset)
         public float hold;             // durée de maintien après extinction de la source (s)
         public float gain = 1f;        // modulate : facteur = 1 + gain * source
     }
@@ -98,14 +106,39 @@ namespace Creature.Brain
         public string rule = "direct";
     }
 
+    /// <summary>Position d'un bloc dans la vue générale (affichage seulement, ignoré par le moteur).</summary>
+    [Serializable]
+    public class BlockLayout
+    {
+        public string id;   // instance de comportement, "perception" ou "motor"
+        public float x;
+        public float y;
+    }
+
+    /// <summary>
+    /// Catégorie de classement (Survie, Exploration, Social...). Simple étiquette d'organisation :
+    /// aucune priorité, aucune règle. Le moteur ne la lit pas.
+    /// </summary>
+    [Serializable]
+    public class GroupData
+    {
+        public string id;
+        public string name;
+        public string color = "#8E9AAF";
+        public string[] members = new string[0]; // instances de comportements
+    }
+
     [Serializable]
     public class BrainData
     {
         public string id;
         public string name;
         public string description;
+        public int version;          // 2 = câbles explicites vers la couche motrice (voir BrainMigration)
         public BehaviorRef[] behaviors = new BehaviorRef[0];
         public LinkData[] links = new LinkData[0];
         public ChannelRule[] channels = new ChannelRule[0];
+        public BlockLayout[] layout = new BlockLayout[0];
+        public GroupData[] groups = new GroupData[0];
     }
 }

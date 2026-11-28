@@ -65,5 +65,33 @@
       "channel": "eat",
       "rule": "sum"
     }
+  ],
+  "groups": [
+    {
+      "id": "survie",
+      "name": "Survie",
+      "color": "#C98A1B",
+      "members": [
+        "eviter",
+        "fuir"
+      ]
+    },
+    {
+      "id": "alimentation",
+      "name": "Alimentation",
+      "color": "#4F8A1D",
+      "members": [
+        "chercher",
+        "senourrir"
+      ]
+    },
+    {
+      "id": "exploration",
+      "name": "Exploration",
+      "color": "#1B7FA3",
+      "members": [
+        "errer"
+      ]
+    }
   ]
 }

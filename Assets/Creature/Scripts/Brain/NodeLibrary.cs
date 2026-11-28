@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Creature.Brain
 {
-    public enum NodeCategory { Perception, Source, Condition, Logic, Action }
+    public enum NodeCategory { Perception, Source, Condition, Logic, Action, Port }
 
     /// <summary>Contexte d'évaluation d'un pas de simulation.</summary>
     public sealed class EvalContext
@@ -32,6 +32,8 @@ namespace Creature.Brain
         public string Channel;
 
         public bool IsAction => Category == NodeCategory.Action;
+        public bool IsPortIn => Type == "port_in";
+        public bool IsPortOut => Type == "port_out";
 
         public int InputIndex(string port)
         {
@@ -159,7 +161,28 @@ namespace Creature.Brain
             Add(Action("turn", "Tourner", "turn", new[] { "activation", "rate" }, new[] { 0f, 0f }));
             Add(Action("look", "Regarder vers", "look", new[] { "activation", "angle" }, new[] { 0f, 0f }));
             Add(Action("eat", "Manger", "eat", new[] { "activation" }, new[] { 0f }));
+
+            // --- Connecteurs du comportement (visibles comme prises dans la vue générale du cerveau) ---
+            // Entrée : reçoit un signal d'un autre comportement (câble normal) ou est remplacée (suppression).
+            // Sans câble actif, elle laisse passer sa valeur "defaut" (la logique interne).
+            Add(Def("port_in", "Entrée du comportement", NodeCategory.Port, new[] { "defaut" }, new[] { 0f }, (n, c) =>
+            {
+                n.InternalValue = n.In(0);
+                n.Strength = n.ExternalSet ? n.ExternalStrength : 1f;
+                return n.ExternalSet ? n.ExternalValue : n.InternalValue;
+            }));
+            // Sortie : publie une valeur vers d'autres comportements, avec une intensité
+            // (entrée "intensite" non reliée = activation du comportement).
+            Add(Def("port_out", "Sortie du comportement", NodeCategory.Port, new[] { "valeur", "intensite" }, new[] { 0f, 1f }, (n, c) =>
+            {
+                n.Strength = n.Sources[1] != null ? Clamp01(n.In(1)) : -1f;
+                return n.In(0);
+            }));
         }
+
+        /// <summary>Type de signal d'un connecteur : "act", "val" ou "dir".</summary>
+        public static string PortType(NodeData d) =>
+            d != null && (d.portType == "act" || d.portType == "dir" || d.portType == "val") ? d.portType : "val";
 
         static NodeDef Action(string type, string label, string channel, string[] inputs, float[] defaults)
         {

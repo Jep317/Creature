@@ -30,6 +30,7 @@ namespace Creature.UI
         readonly VisualElement inspector;
         readonly Label hint;
         readonly Label status;
+        readonly VisualElement filterBar;
         readonly Button maxButton;
 
         string current = "";   // "" = vue cerveau, sinon instance du comportement affiché
@@ -62,6 +63,7 @@ namespace Creature.UI
                 case NodeCategory.Condition: return new Color(0.98f, 0.80f, 0.30f);
                 case NodeCategory.Logic: return new Color(0.40f, 0.62f, 0.98f);
                 case NodeCategory.Action: return new Color(0.45f, 0.85f, 0.40f);
+                case NodeCategory.Port: return new Color(0.95f, 0.55f, 0.75f);
             }
             return Color.white;
         }
@@ -75,6 +77,7 @@ namespace Creature.UI
                 case NodeCategory.Condition: return "Conditions";
                 case NodeCategory.Logic: return "Logique et calcul";
                 case NodeCategory.Action: return "Actions";
+                case NodeCategory.Port: return "Connecteurs (prises du bloc)";
             }
             return "";
         }
@@ -114,6 +117,11 @@ namespace Creature.UI
             status.style.whiteSpace = WhiteSpace.Normal;
             status.style.marginBottom = 4;
             window.Add(status);
+            filterBar = new VisualElement();
+            filterBar.style.flexDirection = FlexDirection.Row;
+            filterBar.style.flexWrap = Wrap.Wrap;
+            filterBar.style.marginBottom = 4;
+            window.Add(filterBar);
 
             var body = new VisualElement();
             body.style.flexDirection = FlexDirection.Row;
@@ -172,6 +180,7 @@ namespace Creature.UI
             current = instance ?? "";
             selectedNode = null;
             selectedLink = null;
+            selectedBlock = null;
             pendingFrom = null;
             window.style.display = DisplayStyle.Flex;
             Rebuild();
@@ -213,11 +222,14 @@ namespace Creature.UI
             nodeBoxes.Clear();
             if (current != "" && sim.Brain.Find(current) == null) current = "";
             if (selectedLink != null && System.Array.IndexOf(sim.BrainData.links ?? new LinkData[0], selectedLink) < 0) selectedLink = null;
+            filterBar.style.display = current == "" ? DisplayStyle.Flex : DisplayStyle.None;
             if (current == "")
             {
                 selectedNode = null;
                 pendingFrom = null;
-                BuildBrain();
+                if (selectedBlock != null && selectedBlock != BrainRuntime.PerceptionId && selectedBlock != BrainRuntime.MotorId && sim.Brain.Find(selectedBlock) == null) selectedBlock = null;
+                BuildFilterBar(filterBar);
+                BuildOverview();
             }
             else
             {
@@ -236,6 +248,7 @@ namespace Creature.UI
                 current = id;
                 selectedNode = null;
                 selectedLink = null;
+                selectedBlock = null;
                 pendingFrom = null;
                 confirmDelete = null;
                 Show("");
@@ -262,8 +275,11 @@ namespace Creature.UI
         void OnCanvasPointerDown(PointerDownEvent e)
         {
             if (e.button != 0) return;
+            // Vue générale : un clic près d'un câble le sélectionne.
+            if (current == "" && PickCable(canvas.WorldToLocal(e.position))) return;
             // Clic dans le vide : annule une liaison en cours et désélectionne.
-            bool changed = selectedNode != null || selectedLink != null || pendingFrom != null;
+            bool changed = selectedNode != null || selectedLink != null || selectedBlock != null || pendingFrom != null;
+            selectedBlock = null;
             if (pendingFrom != null) Show("Liaison annulée.");
             selectedNode = null;
             selectedLink = null;
@@ -342,170 +358,6 @@ namespace Creature.UI
         static string F(float v) => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 
         static string BlockText(BlockState s) => s == BlockState.Suppressed ? "supprimée" : s == BlockState.Inhibited ? "inhibée" : "";
-
-        // ---------- Vue cerveau ----------
-
-        void BuildBrain()
-        {
-            hint.text = "Gauche : comportements (en parallèle). Milieu : liens directs entre comportements, allumés quand ils agissent ; " +
-                        "clique sur un lien pour le modifier. Droite : canaux moteurs et commande finale. " +
-                        "Clique sur un comportement pour ouvrir son graphe.";
-            var brain = sim.Brain;
-            const float bx = 20f, bw = 230f, bh = 74f, by0 = 20f, bgap = 92f;
-            const float lx = 300f, lw = 210f, lh = 26f, lgap = 32f;
-            const float cx = 580f, cw = 260f;
-
-            var bpos = new Dictionary<BehaviorRuntime, Vector2>();
-            for (int i = 0; i < brain.Behaviors.Count; i++) bpos[brain.Behaviors[i]] = new Vector2(bx, by0 + i * bgap);
-
-            // Liens entre comportements
-            for (int j = 0; j < brain.Links.Count; j++)
-            {
-                var l = brain.Links[j];
-                var p = new Vector2(lx, by0 + j * lgap);
-                if (l.Source != null && bpos.TryGetValue(l.Source, out var sp))
-                {
-                    var line = AddLine(sp + new Vector2(bw, 22f), p + new Vector2(0f, 9f));
-                    updaters.Add(() => SetLine(line, l.Active ? new Color(1f, 0.75f, 0.35f) : Off, l.Active ? 2.5f : 1f));
-                }
-                if (l.Target != null && bpos.TryGetValue(l.Target, out var tp))
-                {
-                    var line = AddLine(p + new Vector2(0f, 17f), tp + new Vector2(bw, 52f));
-                    updaters.Add(() => SetLine(line, l.Active ? Warn : Off, l.Active ? 2.5f : 1f));
-                }
-                var chip = Box(p.x, p.y, lw, lh);
-                chip.style.flexDirection = FlexDirection.Row;
-                chip.style.alignItems = Align.Center;
-                var lab = HudView.Text(LinkSentence(l.Data), 10);
-                lab.style.whiteSpace = WhiteSpace.Normal;
-                lab.pickingMode = PickingMode.Ignore;
-                chip.Add(lab);
-                chip.tooltip = l.Error ?? "Cliquer pour modifier ce lien";
-                var link = l;
-                chip.RegisterCallback<PointerDownEvent>(e =>
-                {
-                    if (e.button != 0) return;
-                    e.StopPropagation();
-                    selectedLink = link.Data;
-                    Show("");
-                    BuildInspector();
-                });
-                updaters.Add(() =>
-                {
-                    SetBorder(chip, link.Data == selectedLink ? Selected : link.Error != null ? Color.red : link.Active ? Warn : Off);
-                    lab.style.color = link.Active || link.Data == selectedLink ? HudView.TextColor : HudView.DimText;
-                });
-            }
-
-            // Canaux moteurs
-            var cpos = new Dictionary<string, Vector2>();
-            float cy = by0;
-            var chLabels = new List<(ChannelDef ch, VisualElement box, Label head, Label body)>();
-            foreach (var ch in ChannelDef.All)
-            {
-                float h = 104f;
-                cpos[ch.Name] = new Vector2(cx, cy);
-                var box = Box(cx, cy, cw, h);
-                var head = HudView.Text("", 12, true);
-                var body = HudView.Text("", 11, false, HudView.DimText);
-                body.style.whiteSpace = WhiteSpace.Normal;
-                box.Add(head);
-                box.Add(body);
-                chLabels.Add((ch, box, head, body));
-                cy += h + 12f;
-            }
-
-            // Fils comportement -> canal (un par action)
-            foreach (var b in brain.Behaviors)
-                foreach (var n in b.Nodes)
-                {
-                    if (!n.Def.IsAction || !cpos.TryGetValue(n.Def.Channel, out var cp)) continue;
-                    var line = AddLine(bpos[b] + new Vector2(bw, 37f), cp + new Vector2(0f, 14f));
-                    var node = n;
-                    var col = Visuals.Hex(b.Data.color, HudView.Accent);
-                    updaters.Add(() =>
-                    {
-                        Proposal prop = null;
-                        foreach (var pr in sim.Brain.Proposals) if (pr.Node == node) prop = pr;
-                        if (prop == null) SetLine(line, Off, 1f);
-                        else if (prop.Blocked != BlockState.None) SetLine(line, new Color(0.7f, 0.25f, 0.2f), 1.2f);
-                        else if (prop.Contribution > 0.01f) SetLine(line, col, 1.5f + prop.Contribution * 3f);
-                        else SetLine(line, Dim, 1.2f);
-                    });
-                }
-
-            // Boîtes des comportements
-            foreach (var b in brain.Behaviors)
-            {
-                var p = bpos[b];
-                var box = Box(p.x, p.y, bw, bh);
-                var col = Visuals.Hex(b.Data.color, HudView.Accent);
-                box.style.borderLeftWidth = 5;
-                var name = HudView.Text(b.Name, 13, true);
-                var state = HudView.Text("", 11, false, HudView.DimText);
-                var acts = HudView.Text("", 10, false, HudView.DimText);
-                name.pickingMode = state.pickingMode = acts.pickingMode = PickingMode.Ignore;
-                box.Add(name); box.Add(state); box.Add(acts);
-                var beh = b;
-                box.RegisterCallback<PointerDownEvent>(e =>
-                {
-                    if (e.button != 0) return;
-                    e.StopPropagation();
-                    current = beh.Instance;
-                    selectedLink = null;
-                    Show("");
-                    Rebuild();
-                });
-                box.tooltip = "Cliquer pour ouvrir le graphe de ce comportement";
-                updaters.Add(() =>
-                {
-                    bool on = beh.State == BehaviorState.Contributing;
-                    SetBorder(box, on ? col : Off);
-                    box.style.borderLeftColor = col;
-                    box.style.backgroundColor = beh == sim.Brain.Dominant ? new Color(col.r * 0.3f, col.g * 0.3f, col.b * 0.3f, 0.98f) : NodeBg;
-                    state.text = StateLabel(beh.State) + " · activation " + F(beh.RawActivation) + " · part " + F(beh.Contribution);
-                    state.style.color = beh.State == BehaviorState.Inhibited || beh.State == BehaviorState.Suppressed ? Warn : HudView.DimText;
-                    string s = "";
-                    foreach (var pr in sim.Brain.Proposals)
-                        if (pr.Behavior == beh)
-                            s += (s.Length > 0 ? " · " : "") + pr.Node.Def.Label + (pr.Blocked != BlockState.None ? " (" + BlockText(pr.Blocked) + ")" : "");
-                    acts.text = s.Length > 0 ? "émet : " + s : "n'émet rien";
-                });
-            }
-
-            // Contenu des canaux
-            updaters.Add(() =>
-            {
-                foreach (var (ch, box, head, body) in chLabels)
-                {
-                    sim.Brain.Commands.TryGetValue(ch.Name, out var cmd);
-                    var rule = Combiners.Get(sim.Brain.RuleOf(ch.Name));
-                    head.text = ch.Label + " · " + rule.Label;
-                    string s = "";
-                    foreach (var pr in sim.Brain.Proposals)
-                    {
-                        if (pr.Channel != ch.Name) continue;
-                        s += pr.Behavior.Name + " : " + F(pr.Weight) +
-                             (pr.Blocked != BlockState.None ? " (" + BlockText(pr.Blocked) + ")" : " → " + Mathf.RoundToInt(pr.Contribution * 100f) + " %") + "\n";
-                    }
-                    s += cmd != null && cmd.Active ? "Commande : " + CommandText(ch.Name, cmd) : "Commande : aucune";
-                    body.text = s;
-                    SetBorder(box, cmd != null && cmd.Active ? HudView.Accent : Off);
-                }
-            });
-
-            SetCanvasSize(cx + cw + 20f, Mathf.Max(cy, by0 + brain.Behaviors.Count * bgap, by0 + brain.Links.Count * lgap) + 20f);
-        }
-
-        /// <summary>Phrase lisible décrivant un lien : "Fuir supprime Errer (move.angle)".</summary>
-        string LinkSentence(LinkData d)
-        {
-            var s = sim.Brain.Find(d.source);
-            var t = sim.Brain.Find(d.target);
-            string verb = d.type == "suppress" ? "supprime" : d.type == "modulate" ? "module" : "inhibe";
-            string what = string.IsNullOrEmpty(d.targetNode) ? "" : " (" + d.targetNode + (string.IsNullOrEmpty(d.targetPort) ? "" : "." + d.targetPort) + ")";
-            return (s != null ? s.Name : d.source) + " " + verb + " " + (t != null ? t.Name : d.target) + what;
-        }
 
         static string CommandText(string channel, ChannelCommand c)
         {
