@@ -20,6 +20,8 @@ namespace Creature.Simulation
         readonly Dictionary<string, BehaviorData> byId = new Dictionary<string, BehaviorData>();
         readonly HashSet<string> modified = new HashSet<string>();
         readonly HashSet<string> userPresets = new HashSet<string>();
+        readonly HashSet<string> builtin = new HashSet<string>();
+        readonly Dictionary<string, string> pristine = new Dictionary<string, string>();
 
         public static string SaveFolder =>
             Application.isEditor
@@ -32,7 +34,11 @@ namespace Creature.Simulation
         public static BrainLibrary Load()
         {
             var lib = new BrainLibrary();
-            foreach (var ta in Resources.LoadAll<TextAsset>("Behaviors")) lib.ReadBehavior(ta.name, ta.text);
+            foreach (var ta in Resources.LoadAll<TextAsset>("Behaviors"))
+            {
+                var b = lib.ReadBehavior(ta.name, ta.text);
+                if (b != null) lib.builtin.Add(b.id);
+            }
             foreach (var ta in Resources.LoadAll<TextAsset>("Presets")) lib.ReadPreset(ta.name, ta.text, false);
             try
             {
@@ -47,15 +53,17 @@ namespace Creature.Simulation
             return lib;
         }
 
-        void ReadBehavior(string file, string text)
+        BehaviorData ReadBehavior(string file, string text)
         {
             try
             {
                 var b = JsonUtility.FromJson<BehaviorData>(text);
-                if (b == null || string.IsNullOrEmpty(b.id)) { Errors.Add($"{file} : id manquant"); return; }
+                if (b == null || string.IsNullOrEmpty(b.id)) { Errors.Add($"{file} : id manquant"); return null; }
                 Register(b);
+                pristine[b.id] = text;
+                return b;
             }
-            catch (System.Exception e) { Errors.Add($"{file} : {e.Message}"); }
+            catch (System.Exception e) { Errors.Add($"{file} : {e.Message}"); return null; }
         }
 
         void ReadPreset(string file, string text, bool user)
@@ -96,6 +104,68 @@ namespace Creature.Simulation
         public bool IsUserPreset(string id) => userPresets.Contains(id);
 
         // ---------- Modifications et sauvegarde ----------
+
+        /// <summary>Comportement fourni avec le jeu : il n'est jamais modifié, on en fait une variante.</summary>
+        public bool IsBuiltin(string id) => id != null && builtin.Contains(id);
+
+        public string UniqueId(string baseId)
+        {
+            string id = baseId;
+            int k = 2;
+            while (Exists(id)) id = baseId + k++;
+            return id;
+        }
+
+        /// <summary>
+        /// À appeler quand le comportement d vient d'être modifié. Si c'est un comportement fourni,
+        /// d devient une variante (nouvel id, basedOn = l'original) et l'original est rechargé intact
+        /// depuis son fichier. Renvoie vrai si une variante a été créée.
+        /// </summary>
+        public bool ForkIfBuiltin(BehaviorData d, out string originalId)
+        {
+            originalId = d.id;
+            if (!IsBuiltin(d.id) || GetBehavior(d.id) != d || !pristine.TryGetValue(d.id, out var text))
+            {
+                MarkModified(d.id);
+                return false;
+            }
+            var fresh = JsonUtility.FromJson<BehaviorData>(text);
+            string id = UniqueId(d.id + "-variante");
+            d.id = id;
+            d.basedOn = originalId;
+            d.name = (d.name ?? originalId) + " (variante)";
+            Register(fresh);
+            Register(d);
+            MarkModified(id);
+            return true;
+        }
+
+        /// <summary>Nombre de compositions enregistrées qui utilisent ce comportement.</summary>
+        public int PresetsUsing(string behaviorId)
+        {
+            int n = 0;
+            foreach (var p in Presets)
+                if (p.behaviors != null && System.Array.Exists(p.behaviors, r => r != null && r.behavior == behaviorId)) n++;
+            return n;
+        }
+
+        /// <summary>Retire un comportement (variante ou créé) de la bibliothèque et efface son fichier s'il existe.</summary>
+        public bool DeleteBehavior(string id, out string error)
+        {
+            error = null;
+            if (IsBuiltin(id)) { error = "comportement fourni avec le jeu"; return false; }
+            if (byId.TryGetValue(id, out var b)) Behaviors.Remove(b);
+            byId.Remove(id);
+            modified.Remove(id);
+            pristine.Remove(id);
+            try
+            {
+                string path = Path.Combine(BehaviorFolder, Safe(id) + ".json");
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (System.Exception e) { error = e.Message; return false; }
+            return true;
+        }
 
         public void MarkModified(string behaviorId) { if (behaviorId != null) modified.Add(behaviorId); }
         public bool IsModified(string behaviorId) => behaviorId != null && modified.Contains(behaviorId);

@@ -52,6 +52,7 @@ namespace Creature.Brain
         public string icon;          // caractère ou mot court affiché dans la bulle
         public string color = "#4A90D9";
         public string description;
+        public string basedOn;       // pour une variante : id du comportement d'origine
         public NodeData[] nodes = new NodeData[0];
         public WireData[] wires = new WireData[0];
         public ExposedParam[] exposed = new ExposedParam[0];

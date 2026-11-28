@@ -237,6 +237,7 @@ namespace Creature.UI
                 selectedNode = null;
                 selectedLink = null;
                 pendingFrom = null;
+                confirmDelete = null;
                 Show("");
                 Rebuild();
             });
@@ -250,6 +251,7 @@ namespace Creature.UI
         public void Update()
         {
             if (!IsOpen) return;
+            FlushPendingRebuild();
             foreach (var (b, id) in tabButtons)
                 b.style.backgroundColor = id == current ? HudView.Accent : ButtonBg;
             foreach (var u in updaters) u();

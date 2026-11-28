@@ -166,7 +166,7 @@ namespace Creature.UI
                 dragBox = null;
                 if (dragMoved)
                 {
-                    Library.MarkModified(b.Data.id);
+                    Touched(b.Data);
                     float w = 0f, h = 0f;
                     foreach (var kv in nodePos) { w = Mathf.Max(w, kv.Value.x + NodeW); h = Mathf.Max(h, kv.Value.y + 200f); }
                     SetCanvasSize(w + 400f, h + 300f);
@@ -266,7 +266,7 @@ namespace Creature.UI
         /// <summary>Modification de structure : le moteur est reconstruit (état conservé) et les vues redessinées.</summary>
         void CommitStructure(BehaviorRuntime b)
         {
-            Library.MarkModified(b.Data.id);
+            Touched(b.Data);
             sim.ApplyEdit(true);
         }
 
@@ -285,7 +285,7 @@ namespace Creature.UI
                 var nd = GraphEditing.FindNode(data, nodeId);
                 if (nd != null) GraphEditing.SetParam(nd, key, v);
             }
-            Library.MarkModified(data.id);
+            Touched(data);
         }
 
         void AddNodeOfType(BehaviorRuntime b, NodeDef def)

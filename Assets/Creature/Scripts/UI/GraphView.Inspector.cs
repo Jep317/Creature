@@ -99,13 +99,13 @@ namespace Creature.UI
             Row("Nom", HudView.Field(d.name, v =>
             {
                 d.name = string.IsNullOrWhiteSpace(v) ? d.name : v.Trim();
-                Library.MarkModified(d.id);
+                Touched(d);
                 sim.NotifyBrainChanged();
             }));
             Row("Icône", HudView.Field(d.icon, v =>
             {
                 d.icon = string.IsNullOrEmpty(v) ? "?" : v.Trim();
-                Library.MarkModified(d.id);
+                Touched(d);
                 sim.NotifyBrainChanged();
             }, 60f));
             var colors = new List<string>(GraphEditing.Palette);
@@ -114,7 +114,7 @@ namespace Creature.UI
             {
                 if (i < 0) return;
                 d.color = colors[i];
-                Library.MarkModified(d.id);
+                Touched(d);
                 sim.NotifyBrainChanged();
             }));
             var swatch = new VisualElement();
@@ -122,7 +122,7 @@ namespace Creature.UI
             HudView.Radius(swatch, 8);
             swatch.style.backgroundColor = Visuals.Hex(d.color, HudView.Accent);
             colorRow.Add(swatch);
-            var desc = HudView.Field(d.description, v => { d.description = v; Library.MarkModified(d.id); sim.NotifyBrainChanged(); });
+            var desc = HudView.Field(d.description, v => { d.description = v; Touched(d); sim.NotifyBrainChanged(); });
             desc.multiline = true;
             desc.style.whiteSpace = WhiteSpace.Normal;
             desc.style.minHeight = 44;
@@ -145,8 +145,15 @@ namespace Creature.UI
                     sim.NotifyBrainChanged();
                 }),
                 Small("Faire une variante", () => MakeVariant(b)));
-            Note("Une variante est une copie modifiable qui remplace ce comportement dans la composition ; l'original reste intact. " +
-                 "Modifier directement un comportement change toutes les compositions qui l'utilisent.");
+            if (Library.IsBuiltin(d.id))
+                Note("Comportement fourni avec le jeu : il n'est jamais modifié. Ta première modification crée automatiquement " +
+                     "une variante qui le remplace dans cette composition ; l'original reste disponible.");
+            else
+            {
+                var orig = Library.GetBehavior(d.basedOn);
+                Note(orig != null ? "Variante de « " + orig.name + " »." : "Comportement créé dans l'éditeur.");
+                BuildDeleteBehavior(b);
+            }
 
             Section("Ajouter un nœud");
             var defs = NodeLibrary.All;
@@ -193,7 +200,7 @@ namespace Creature.UI
             Row("Nom affiché", HudView.Field(nd.label, v =>
             {
                 nd.label = v;
-                Library.MarkModified(d.id);
+                Touched(d);
                 Rebuild();
             }));
 
@@ -206,7 +213,7 @@ namespace Creature.UI
                     string old = nd.signal;
                     nd.signal = choices[i];
                     if (string.IsNullOrEmpty(nd.label) || nd.label == old || nd.label == n.Def.Label) nd.label = nd.signal;
-                    Library.MarkModified(d.id);
+                    Touched(d);
                     Rebuild();
                 }));
                 Note("Le signal est lu sur le tableau des perceptions (panneau de droite).");
@@ -273,7 +280,7 @@ namespace Creature.UI
             var t = Small(exposed ? "curseur ✓" : "curseur", () =>
             {
                 GraphEditing.SetExposed(d, nd, key, !exposed);
-                Library.MarkModified(d.id);
+                Touched(d);
                 sim.NotifyBrainChanged();
             });
             t.tooltip = exposed ? "Retirer le curseur du panneau des comportements" : "Ajouter un curseur dans le panneau des comportements";
@@ -298,15 +305,99 @@ namespace Creature.UI
             sim.NotifyBrainChanged();
         }
 
+        /// <summary>
+        /// À appeler après chaque modification d'un comportement. Un comportement fourni avec le jeu
+        /// n'est jamais modifié : il devient une variante qui le remplace dans la composition courante.
+        /// </summary>
+        void Touched(BehaviorData d)
+        {
+            if (!Library.ForkIfBuiltin(d, out string originalId)) return;
+            if (sim.BrainData.behaviors != null)
+                foreach (var r in sim.BrainData.behaviors)
+                {
+                    var rt = r != null ? sim.Brain.Find(r.instance) : null;
+                    if (r != null && r.behavior == originalId && rt != null && rt.Data == d) r.behavior = d.id;
+                }
+            var orig = Library.GetBehavior(originalId);
+            Show("« " + (orig != null ? orig.name : originalId) + " » est fourni avec le jeu : ta modification a créé la variante « " +
+                 d.name + " », qui le remplace dans cette composition. L'original reste intact.");
+            rebuildPending = true;
+        }
+
+        bool rebuildPending;
+        string confirmDelete;
+
+        /// <summary>Reconstruit les vues après une variante automatique, une fois le geste en cours terminé.</summary>
+        void FlushPendingRebuild()
+        {
+            if (!rebuildPending || dragBox != null || HudView.IsTyping) return;
+            rebuildPending = false;
+            sim.ApplyEdit(true);
+        }
+
+        void BuildDeleteBehavior(BehaviorRuntime b)
+        {
+            var d = b.Data;
+            bool variant = Library.GetBehavior(d.basedOn) != null;
+            string what = variant ? "cette variante" : "ce comportement";
+            if (confirmDelete != d.id)
+            {
+                ButtonRow(Small(variant ? "Supprimer cette variante" : "Supprimer ce comportement", () =>
+                {
+                    confirmDelete = d.id;
+                    BuildInspector();
+                }));
+                return;
+            }
+            int used = Library.PresetsUsing(d.id);
+            var warn = Note("Supprimer " + what + " ? " +
+                (variant ? "Dans la composition, elle sera remplacée par l'original (les liens sont conservés). "
+                         : "Il sera retiré de la composition avec ses liens. ") +
+                "Son fichier enregistré sera effacé, ce qui ne peut pas être annulé." +
+                (used > 0 ? " Attention : " + used + " composition(s) enregistrée(s) l'utilisent et ne le trouveront plus." : ""));
+            warn.style.color = Warn;
+            ButtonRow(
+                Small("Confirmer la suppression", () => DeleteBehavior(b)),
+                Small("Annuler", () => { confirmDelete = null; BuildInspector(); }));
+        }
+
+        void DeleteBehavior(BehaviorRuntime b)
+        {
+            var d = b.Data;
+            string id = d.id, name = d.name;
+            confirmDelete = null;
+            string orig = Library.GetBehavior(d.basedOn) != null ? d.basedOn : null;
+            var remove = new List<string>();
+            if (sim.BrainData.behaviors != null)
+                foreach (var r in sim.BrainData.behaviors)
+                {
+                    if (r == null || r.behavior != id) continue;
+                    if (orig != null) r.behavior = orig;
+                    else remove.Add(r.instance);
+                }
+            int links = 0;
+            foreach (var inst in remove) links += sim.Brain.RemoveBehavior(inst);
+            if (!Library.DeleteBehavior(id, out string err))
+            {
+                Show("Échec de la suppression : " + err);
+                sim.ApplyEdit(true);
+                return;
+            }
+            selectedNode = null;
+            pendingFrom = null;
+            if (orig == null) current = "";
+            Show("« " + name + " » supprimé" + (orig != null ? " ; l'original le remplace dans la composition." :
+                 links > 0 ? " avec " + links + " lien(s)." : "."));
+            sim.ApplyEdit(true);
+        }
+
         void MakeVariant(BehaviorRuntime b)
         {
             var copy = BrainLibrary.Clone(b.Data);
-            string baseId = b.Data.id + "-variante";
-            string id = baseId;
-            int k = 2;
-            while (Library.Exists(id)) id = baseId + k++;
+            string id = Library.UniqueId(b.Data.id + "-variante");
             copy.id = id;
-            copy.name = b.Data.name + " (variante" + (k > 2 ? " " + (k - 1) : "") + ")";
+            copy.basedOn = b.Data.id;
+            copy.name = b.Data.name + " (variante)";
             Library.Register(copy);
             Library.MarkModified(id);
             b.Ref.behavior = id;

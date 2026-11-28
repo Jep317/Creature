@@ -36,6 +36,10 @@ pendant la simulation, sans redémarrer.
   d'une perception, d'exposer un réglage en curseur et de supprimer un nœud.
 - « + Nouveau comportement » crée un comportement vide ; « Faire une variante » crée une copie
   modifiable qui remplace l'original dans la composition.
+- Les comportements fournis avec le jeu ne sont jamais modifiés : la première modification crée
+  automatiquement une variante (champ `basedOn`) qui les remplace dans la composition courante.
+  Une variante ou un comportement créé peut être supprimé (avec confirmation) : la variante est
+  remplacée par son original, son fichier enregistré est effacé.
 - Onglet Cerveau : cliquer sur un lien pour changer son type, sa source, sa cible (comportement
   entier, sortie d'un nœud ou entrée précise) et ses réglages ; « + Nouveau lien ».
 - Enregistrement en JSON dans `Sauvegardes/` à la racine du projet (`Comportements/`,
