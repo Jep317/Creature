@@ -146,6 +146,9 @@ namespace Creature.Simulation
             BrainChanged?.Invoke();
         }
 
+        /// <summary>À appeler après une modification de la composition (ajout, retrait de comportements...).</summary>
+        public void NotifyBrainChanged() => BrainChanged?.Invoke();
+
         public void TogglePause() => Paused = !Paused;
 
         public void StepOnce()

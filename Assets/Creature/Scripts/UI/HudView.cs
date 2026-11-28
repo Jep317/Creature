@@ -18,11 +18,12 @@ namespace Creature.UI
         VisualElement root;
 
         Label timeLabel, dominantLabel, eventLabel;
-        Button playButton;
+        Button playButton, bubbleButton;
         readonly List<Button> speedButtons = new List<Button>();
         readonly List<Button> presetButtons = new List<Button>();
-        VisualElement behaviorList, channelList, linkList, signalList;
-        readonly List<BehaviorRow> rows = new List<BehaviorRow>();
+        VisualElement channelList, linkList, signalList;
+        BehaviorPanel behaviorPanel;
+        BubbleView bubble;
         readonly Dictionary<string, Button> channelButtons = new Dictionary<string, Button>();
         readonly List<(LinkRuntime link, Label label)> linkLabels = new List<(LinkRuntime, Label)>();
         readonly Dictionary<string, (Label label, VisualElement bar)> signalRows = new Dictionary<string, (Label, VisualElement)>();
@@ -31,13 +32,6 @@ namespace Creature.UI
         public static readonly Color TextColor = new Color(0.92f, 0.93f, 0.95f);
         public static readonly Color DimText = new Color(0.62f, 0.65f, 0.70f);
         public static readonly Color Accent = new Color(0.35f, 0.62f, 0.98f);
-
-        sealed class BehaviorRow
-        {
-            public BehaviorRuntime Behavior;
-            public VisualElement Root, Bar, ContribBar;
-            public Label State;
-        }
 
         void Start()
         {
@@ -62,6 +56,7 @@ namespace Creature.UI
             root.style.color = TextColor;
             root.style.fontSize = 13;
 
+            bubble = new BubbleView(sim, root);
             BuildTopBar();
             BuildLeftPanel();
             BuildRightPanel();
@@ -151,6 +146,8 @@ namespace Creature.UI
             bar.Add(Spacer(10));
             bar.Add(Btn("Recommencer", () => sim.ResetExperiment()));
             bar.Add(Btn("Nouvelle arène", () => sim.NewSeed()));
+            bubbleButton = Btn("Bulle", () => bubble.Visible = !bubble.Visible);
+            bar.Add(bubbleButton);
             bar.Add(Spacer(14));
             timeLabel = Text("", 13, false, DimText);
             timeLabel.style.width = 170;
@@ -181,10 +178,7 @@ namespace Creature.UI
             var p = Panel();
             p.style.position = Position.Absolute;
             p.style.left = 8; p.style.top = 64; p.style.width = 340;
-            p.Add(Text("Comportements", 15, true));
-            p.Add(Text("barre pleine : activation propre · barre fine : part dans les actions du corps", 11, false, DimText));
-            behaviorList = new VisualElement();
-            p.Add(behaviorList);
+            behaviorPanel = new BehaviorPanel(sim, p, root) { OpenEditor = OpenEditor };
             p.Add(Section("Fusion des actions, par canal (cliquer pour changer)"));
             channelList = new VisualElement();
             p.Add(channelList);
@@ -219,10 +213,8 @@ namespace Creature.UI
 
         void RebuildBrainViews()
         {
-            if (behaviorList == null) return;
-            behaviorList.Clear();
-            rows.Clear();
-            foreach (var b in sim.Brain.Behaviors) behaviorList.Add(MakeRow(b));
+            if (behaviorPanel == null) return;
+            behaviorPanel.Rebuild();
 
             channelList.Clear();
             channelButtons.Clear();
@@ -253,51 +245,6 @@ namespace Creature.UI
             }
         }
 
-        VisualElement MakeRow(BehaviorRuntime b)
-        {
-            var row = new BehaviorRow { Behavior = b };
-            var r = new VisualElement();
-            r.style.marginTop = 4;
-            r.style.paddingLeft = 6; r.style.paddingRight = 6; r.style.paddingTop = 3; r.style.paddingBottom = 4;
-            Radius(r, 4);
-            r.style.borderLeftWidth = 4;
-            r.style.borderLeftColor = Visuals.Hex(b.Data.color, Accent);
-            r.tooltip = b.Data.description;
-
-            var head = new VisualElement();
-            head.style.flexDirection = FlexDirection.Row;
-            head.style.justifyContent = Justify.SpaceBetween;
-            head.Add(Text(b.Name, 13, true));
-            row.State = Text("", 12, false, DimText);
-            head.Add(row.State);
-            r.Add(head);
-
-            var track = new VisualElement();
-            track.style.height = 6;
-            track.style.marginTop = 3;
-            track.style.backgroundColor = new Color(1f, 1f, 1f, 0.08f);
-            Radius(track, 3);
-            row.Bar = new VisualElement();
-            row.Bar.style.height = 6;
-            row.Bar.style.backgroundColor = Visuals.Hex(b.Data.color, Accent);
-            Radius(row.Bar, 3);
-            track.Add(row.Bar);
-            r.Add(track);
-
-            var track2 = new VisualElement();
-            track2.style.height = 2;
-            track2.style.marginTop = 2;
-            row.ContribBar = new VisualElement();
-            row.ContribBar.style.height = 2;
-            row.ContribBar.style.backgroundColor = Color.white;
-            track2.Add(row.ContribBar);
-            r.Add(track2);
-
-            row.Root = r;
-            rows.Add(row);
-            return r;
-        }
-
         void CycleRule(string channel)
         {
             var all = Combiners.All;
@@ -308,20 +255,6 @@ namespace Creature.UI
         }
 
         // ---------- Mise à jour à chaque image ----------
-
-        static string StateText(BehaviorState s)
-        {
-            switch (s)
-            {
-                case BehaviorState.Disabled: return "désactivé";
-                case BehaviorState.Inactive: return "inactif";
-                case BehaviorState.Active: return "actif, sortie non utilisée";
-                case BehaviorState.Contributing: return "agit";
-                case BehaviorState.Inhibited: return "inhibé";
-                case BehaviorState.Suppressed: return "supprimé";
-            }
-            return "";
-        }
 
         static string LinkTypeText(string t) => t == "suppress" ? "supprime" : t == "modulate" ? "module" : "inhibe";
 
@@ -337,20 +270,8 @@ namespace Creature.UI
                 b.style.backgroundColor = (string)b.userData == brain.Data.id ? Accent : new Color(0.20f, 0.22f, 0.27f);
             timeLabel.text = $"t = {sim.SimTime:0.0} s   graine {sim.Seed}";
 
-            foreach (var row in rows)
-            {
-                var b = row.Behavior;
-                row.State.text = StateText(b.State);
-                row.Bar.style.width = Length.Percent(Mathf.Clamp01(b.RawActivation) * 100f);
-                row.ContribBar.style.width = Length.Percent(Mathf.Clamp01(b.Contribution) * 100f);
-                bool dominant = b == brain.Dominant;
-                row.Root.style.backgroundColor = dominant ? new Color(1f, 1f, 1f, 0.12f)
-                    : b.State == BehaviorState.Contributing ? new Color(1f, 1f, 1f, 0.05f) : new Color(0f, 0f, 0f, 0f);
-                float alpha = b.State == BehaviorState.Inactive || b.State == BehaviorState.Disabled ? 0.45f : 1f;
-                row.Root.style.opacity = alpha;
-                row.State.style.color = b.State == BehaviorState.Inhibited || b.State == BehaviorState.Suppressed
-                    ? new Color(1f, 0.55f, 0.35f) : DimText;
-            }
+            behaviorPanel.Update();
+            bubbleButton.style.backgroundColor = bubble.Visible ? Accent : new Color(0.20f, 0.22f, 0.27f);
 
             foreach (var kv in channelButtons)
             {
@@ -378,6 +299,14 @@ namespace Creature.UI
                 + (sim.Motor.LastEvent.Length > 0 ? " · dernier événement : " + sim.Motor.LastEvent : "")
                 + " · " + sim.Locomotion.Name;
         }
+
+        void LateUpdate()
+        {
+            if (bubble != null) bubble.Update(Camera.main);
+        }
+
+        /// <summary>Ouverture de l'éditeur graphique (branchée à l'étape 3).</summary>
+        public System.Action<BehaviorRuntime> OpenEditor;
 
         void UpdateSignals()
         {

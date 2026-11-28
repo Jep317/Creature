@@ -327,6 +327,35 @@ namespace Creature.Brain
             BuildLinks();
         }
 
+        /// <summary>Ajoute un comportement de la bibliothèque (pendant la simulation). Renvoie son instance.</summary>
+        public BehaviorRuntime AddBehavior(string behaviorId)
+        {
+            if (Library(behaviorId) == null) return null;
+            string inst = behaviorId;
+            int k = 2;
+            while (Find(inst) != null) inst = behaviorId + "_" + k++;
+            var list = new List<BehaviorRef>(Data.behaviors ?? new BehaviorRef[0])
+            {
+                new BehaviorRef { behavior = behaviorId, instance = inst, gain = 1f, enabled = true }
+            };
+            Data.behaviors = list.ToArray();
+            Build();
+            return Find(inst);
+        }
+
+        /// <summary>Retire un comportement et les liens qui le concernent. Renvoie le nombre de liens retirés.</summary>
+        public int RemoveBehavior(string instance)
+        {
+            var list = new List<BehaviorRef>(Data.behaviors ?? new BehaviorRef[0]);
+            list.RemoveAll(r => r.instance == instance);
+            Data.behaviors = list.ToArray();
+            var links = new List<LinkData>(Data.links ?? new LinkData[0]);
+            int removed = links.RemoveAll(l => l.source == instance || l.target == instance);
+            Data.links = links.ToArray();
+            Build();
+            return removed;
+        }
+
         public void BuildLinks()
         {
             Links.Clear();
