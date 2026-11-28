@@ -155,6 +155,13 @@ namespace Creature.Brain
                 (n, c) => Angles.Wrap(n.In(0) + Angles.Pi)));
             Add(Def("wrap", "Normaliser angle", NodeCategory.Logic, new[] { "angle" }, new[] { 0f },
                 (n, c) => Angles.Wrap(n.In(0))));
+            // Mémoire : suit son entrée ; tant que "garder" est actif, garde la dernière valeur d'avant.
+            Add(Def("hold", "Mémoire", NodeCategory.Logic, new[] { "in", "garder" }, new[] { 0f, 0f }, (n, c) =>
+            {
+                if (n.In(1) > 0.5f) return n.State0;
+                n.State0 = n.In(0);
+                return n.State0;
+            }));
 
             // --- Actions (intentions motrices, jamais des forces) ---
             Add(Action("move", "Se déplacer", "move", new[] { "activation", "angle", "speed" }, new[] { 0f, 0f, 0.5f }));

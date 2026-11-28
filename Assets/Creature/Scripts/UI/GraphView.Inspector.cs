@@ -346,8 +346,29 @@ namespace Creature.UI
                     Show((d.name ?? id) + " ajouté au cerveau.");
                     sim.NotifyBrainChanged();
                 }));
+                if (!Library.IsBuiltin(id))
+                {
+                    var x = Small("✕", () => { confirmDelete = id; BuildInspector(); });
+                    x.tooltip = "Supprimer ce comportement de la banque (créé ou variante)";
+                    row.Add(x);
+                }
                 inspector.Add(row);
                 if (!string.IsNullOrEmpty(d.description)) Note(d.description);
+                if (confirmDelete == id)
+                {
+                    bool variant = Library.GetBehavior(d.basedOn) != null;
+                    int brains = 0;
+                    foreach (var bb in Library.Brains)
+                        if (bb.id != sim.BrainData.id && bb.behaviors != null && System.Array.Exists(bb.behaviors, r => r != null && r.behavior == id)) brains++;
+                    var warn = Note("Supprimer « " + (d.name ?? id) + " » de la banque ? " +
+                        (variant ? "Dans ce cerveau, l'original le remplace (câbles conservés). "
+                                 : count > 0 ? "Il sera retiré de ce cerveau avec ses câbles. " : "") +
+                        "Son fichier est effacé, ce qui ne peut pas être annulé." +
+                        (brains > 0 ? " Attention : " + brains + " autre(s) cerveau(x) l'utilisent et ne le trouveront plus." : ""));
+                    warn.style.color = Warn;
+                    ButtonRow(Small("Confirmer la suppression", () => { DeleteBehavior(d); showBank = true; current = ""; BuildInspector(); }),
+                              Small("Annuler", () => { confirmDelete = null; BuildInspector(); }));
+                }
             }
         }
 
@@ -447,13 +468,12 @@ namespace Creature.UI
                 (used > 0 ? " Attention : " + used + " composition(s) enregistrée(s) l'utilisent et ne le trouveront plus." : ""));
             warn.style.color = Warn;
             ButtonRow(
-                Small("Confirmer la suppression", () => DeleteBehavior(b)),
+                Small("Confirmer la suppression", () => DeleteBehavior(b.Data)),
                 Small("Annuler", () => { confirmDelete = null; BuildInspector(); }));
         }
 
-        void DeleteBehavior(BehaviorRuntime b)
+        void DeleteBehavior(BehaviorData d)
         {
-            var d = b.Data;
             string id = d.id, name = d.name;
             confirmDelete = null;
             string orig = Library.GetBehavior(d.basedOn) != null ? d.basedOn : null;

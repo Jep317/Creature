@@ -3,41 +3,265 @@
   "name": "Éviter les obstacles",
   "icon": "!",
   "color": "#F5A623",
-  "description": "Sent les obstacles proches à gauche, devant et à droite, et s'en détourne en ralentissant.",
+  "description": "Sent les obstacles proches à gauche, devant et à droite, et s'en détourne en ralentissant. Face à un mur ou dans un coin, il garde le côté choisi jusqu'à ce que la voie soit libre (sinon il hésiterait entre les deux murs).",
   "nodes": [
-    { "id": "gauche", "type": "sense", "signal": "obstacle.gauche", "label": "Obstacle gauche", "x": 0, "y": 0 },
-    { "id": "centre", "type": "sense", "signal": "obstacle.centre", "label": "Obstacle devant", "x": 0, "y": 110 },
-    { "id": "droite", "type": "sense", "signal": "obstacle.droite", "label": "Obstacle droite", "x": 0, "y": 220 },
-    { "id": "ecart", "type": "subtract", "label": "Gauche - droite", "x": 220, "y": 0 },
-    { "id": "cote", "type": "sign", "label": "Côté le plus libre", "x": 440, "y": 0 },
-    { "id": "frontal", "type": "multiply", "label": "Obstacle devant x côté", "x": 440, "y": 110 },
-    { "id": "somme", "type": "add", "label": "Direction d'évitement", "x": 660, "y": 0 },
-    { "id": "force", "type": "multiply", "label": "Force du virage", "x": 880, "y": 0, "parameters": [ { "key": "b", "value": 1.6 } ] },
-    { "id": "maxlat", "type": "max", "label": "Max gauche/droite", "x": 220, "y": 220 },
-    { "id": "danger", "type": "max", "label": "Proximité max", "x": 440, "y": 220 },
-    { "id": "vitesse", "type": "map", "label": "Ralentir", "x": 220, "y": 330, "parameters": [ { "key": "outMin", "value": 0.6 }, { "key": "outMax", "value": 0.05 } ] },
-    { "id": "move", "type": "move", "label": "Se déplacer", "x": 1100, "y": 110 }
+    {
+      "id": "gauche",
+      "type": "sense",
+      "signal": "obstacle.gauche",
+      "label": "Obstacle gauche",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "centre",
+      "type": "sense",
+      "signal": "obstacle.centre",
+      "label": "Obstacle devant",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "droite",
+      "type": "sense",
+      "signal": "obstacle.droite",
+      "label": "Obstacle droite",
+      "x": 0,
+      "y": 220
+    },
+    {
+      "id": "ecart",
+      "type": "subtract",
+      "label": "Gauche - droite",
+      "x": 220,
+      "y": 0
+    },
+    {
+      "id": "cote",
+      "type": "sign",
+      "label": "Côté le plus libre",
+      "x": 440,
+      "y": 0
+    },
+    {
+      "id": "bloque",
+      "type": "threshold",
+      "label": "Obstacle devant ?",
+      "x": 220,
+      "y": 110,
+      "parameters": [
+        {
+          "key": "threshold",
+          "value": 0.15
+        },
+        {
+          "key": "hysteresis",
+          "value": 0.1
+        }
+      ]
+    },
+    {
+      "id": "memoire",
+      "type": "hold",
+      "label": "Garder le côté choisi",
+      "x": 660,
+      "y": 110
+    },
+    {
+      "id": "frontal",
+      "type": "multiply",
+      "label": "Obstacle devant x côté",
+      "x": 880,
+      "y": 110
+    },
+    {
+      "id": "poids",
+      "type": "multiply",
+      "label": "Priorité au mur devant",
+      "x": 1100,
+      "y": 110,
+      "parameters": [
+        {
+          "key": "b",
+          "value": 1.5
+        }
+      ]
+    },
+    {
+      "id": "somme",
+      "type": "add",
+      "label": "Direction d'évitement",
+      "x": 1100,
+      "y": 0
+    },
+    {
+      "id": "force",
+      "type": "multiply",
+      "label": "Force du virage",
+      "x": 1320,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "b",
+          "value": 1.0
+        }
+      ]
+    },
+    {
+      "id": "maxlat",
+      "type": "max",
+      "label": "Max gauche/droite",
+      "x": 220,
+      "y": 220
+    },
+    {
+      "id": "danger",
+      "type": "max",
+      "label": "Proximité max",
+      "x": 440,
+      "y": 220
+    },
+    {
+      "id": "vitesse",
+      "type": "map",
+      "label": "Ralentir",
+      "x": 220,
+      "y": 330,
+      "parameters": [
+        {
+          "key": "outMin",
+          "value": 0.6
+        },
+        {
+          "key": "outMax",
+          "value": 0.05
+        }
+      ]
+    },
+    {
+      "id": "move",
+      "type": "move",
+      "label": "Se déplacer",
+      "x": 1540,
+      "y": 110
+    }
   ],
   "wires": [
-    { "from": "gauche", "to": "ecart", "toPort": "a" },
-    { "from": "droite", "to": "ecart", "toPort": "b" },
-    { "from": "ecart", "to": "cote", "toPort": "in" },
-    { "from": "centre", "to": "frontal", "toPort": "a" },
-    { "from": "cote", "to": "frontal", "toPort": "b" },
-    { "from": "ecart", "to": "somme", "toPort": "a" },
-    { "from": "frontal", "to": "somme", "toPort": "b" },
-    { "from": "somme", "to": "force", "toPort": "a" },
-    { "from": "force", "to": "move", "toPort": "angle" },
-    { "from": "gauche", "to": "maxlat", "toPort": "a" },
-    { "from": "droite", "to": "maxlat", "toPort": "b" },
-    { "from": "maxlat", "to": "danger", "toPort": "a" },
-    { "from": "centre", "to": "danger", "toPort": "b" },
-    { "from": "danger", "to": "move", "toPort": "activation" },
-    { "from": "centre", "to": "vitesse", "toPort": "in" },
-    { "from": "vitesse", "to": "move", "toPort": "speed" }
+    {
+      "from": "gauche",
+      "to": "ecart",
+      "toPort": "a"
+    },
+    {
+      "from": "droite",
+      "to": "ecart",
+      "toPort": "b"
+    },
+    {
+      "from": "ecart",
+      "to": "cote",
+      "toPort": "in"
+    },
+    {
+      "from": "centre",
+      "to": "frontal",
+      "toPort": "a"
+    },
+    {
+      "from": "ecart",
+      "to": "somme",
+      "toPort": "a"
+    },
+    {
+      "from": "somme",
+      "to": "force",
+      "toPort": "a"
+    },
+    {
+      "from": "force",
+      "to": "move",
+      "toPort": "angle"
+    },
+    {
+      "from": "gauche",
+      "to": "maxlat",
+      "toPort": "a"
+    },
+    {
+      "from": "droite",
+      "to": "maxlat",
+      "toPort": "b"
+    },
+    {
+      "from": "maxlat",
+      "to": "danger",
+      "toPort": "a"
+    },
+    {
+      "from": "centre",
+      "to": "danger",
+      "toPort": "b"
+    },
+    {
+      "from": "danger",
+      "to": "move",
+      "toPort": "activation"
+    },
+    {
+      "from": "centre",
+      "to": "vitesse",
+      "toPort": "in"
+    },
+    {
+      "from": "vitesse",
+      "to": "move",
+      "toPort": "speed"
+    },
+    {
+      "from": "cote",
+      "to": "memoire",
+      "toPort": "in"
+    },
+    {
+      "from": "centre",
+      "to": "bloque",
+      "toPort": "in"
+    },
+    {
+      "from": "bloque",
+      "to": "memoire",
+      "toPort": "garder"
+    },
+    {
+      "from": "memoire",
+      "to": "frontal",
+      "toPort": "b"
+    },
+    {
+      "from": "frontal",
+      "to": "poids",
+      "toPort": "a"
+    },
+    {
+      "from": "poids",
+      "to": "somme",
+      "toPort": "b"
+    }
   ],
   "exposed": [
-    { "label": "Force du virage", "node": "force", "key": "b", "min": 0, "max": 4 },
-    { "label": "Vitesse sans obstacle", "node": "vitesse", "key": "outMin", "min": 0, "max": 1 }
+    {
+      "label": "Force du virage",
+      "node": "force",
+      "key": "b",
+      "min": 0,
+      "max": 4
+    },
+    {
+      "label": "Vitesse sans obstacle",
+      "node": "vitesse",
+      "key": "outMin",
+      "min": 0,
+      "max": 1
+    }
   ]
 }
