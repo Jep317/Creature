@@ -468,22 +468,23 @@ namespace Creature.UI
                 sim.ApplyEdit(true);
             }));
 
-            Section("Composition");
+            Section("Ce cerveau");
             Note(string.IsNullOrEmpty(bd.description) ? "" : bd.description);
-            var nameField = HudView.Field(bd.name, v => { if (!string.IsNullOrWhiteSpace(v)) bd.name = v.Trim(); });
+            string brainId = bd.id;
+            var nameField = HudView.Field(bd.name, v => sim.RenameBrain(brainId, v));
             Row("Nom", nameField);
-            ButtonRow(Small("Enregistrer la composition", () =>
+            Note("Enregistré automatiquement. Bouton « Cerveau » en haut : reprendre un autre cerveau ou en commencer un nouveau.");
+            ButtonRow(Small("Enregistrer comme modèle", () =>
             {
                 string path = Library.SaveComposition(bd, bd.name, out string err);
                 if (path != null)
                 {
-                    Show("Composition enregistrée : " + path + ". Elle apparaît dans les boutons d'architecture en haut.");
+                    Show("Modèle enregistré : " + path + ". Il est proposé dans « Cerveau > Commencer un autre cerveau ».");
                     PresetsChanged?.Invoke();
-                    sim.NotifyBrainChanged();
                 }
                 else Show("Échec de l'enregistrement : " + err);
             }));
-            Note("Enregistre les comportements, les câbles, les catégories, la position des blocs et les règles de fusion.");
+            Note("Un modèle copie les comportements, les câbles, les catégories, la position des blocs et les règles de fusion.");
         }
 
         static readonly string[] GroupPalette = { "#C98A1B", "#4F8A1D", "#1B7FA3", "#8A4FD1", "#C2410C", "#0F766E", "#BE185D", "#64748B" };

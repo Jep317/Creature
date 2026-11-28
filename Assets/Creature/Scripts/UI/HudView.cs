@@ -20,8 +20,9 @@ namespace Creature.UI
         Label timeLabel, dominantLabel, eventLabel;
         Button playButton, bubbleButton, brainButton;
         readonly List<Button> speedButtons = new List<Button>();
-        readonly List<Button> presetButtons = new List<Button>();
-        VisualElement channelList, linkList, signalList, presetRow;
+        VisualElement channelList, linkList, signalList;
+        Button brainMenuButton;
+        BrainMenu brainMenu;
         BehaviorPanel behaviorPanel;
         BubbleView bubble;
         GraphView graphView;
@@ -62,10 +63,12 @@ namespace Creature.UI
             BuildLeftPanel();
             BuildRightPanel();
             BuildBottom();
-            graphView = new GraphView(sim, root) { PresetsChanged = RebuildPresetButtons };
+            graphView = new GraphView(sim, root) { PresetsChanged = () => brainMenu.Refresh() };
+            brainMenu = new BrainMenu(sim, root);
 
             sim.BrainChanged += RebuildBrainViews;
             RebuildBrainViews();
+            brainMenu.Open(true);
         }
 
         void OnDestroy()
@@ -157,29 +160,11 @@ namespace Creature.UI
             timeLabel.style.width = 170;
             bar.Add(timeLabel);
             bar.Add(Spacer(10));
-            bar.Add(Text("Architecture :", 13, true));
-            presetRow = new VisualElement();
-            presetRow.style.flexDirection = FlexDirection.Row;
-            presetRow.style.flexWrap = Wrap.Wrap;
-            bar.Add(presetRow);
-            RebuildPresetButtons();
+            bar.Add(Text("Cerveau :", 13, true));
+            brainMenuButton = Btn("", () => brainMenu.Toggle());
+            brainMenuButton.tooltip = "Mes cerveaux : reprendre un cerveau enregistré, en commencer un autre (vide ou pré-rempli)";
+            bar.Add(brainMenuButton);
             root.Add(bar);
-        }
-
-        /// <summary>Boutons des préréglages (fournis + compositions enregistrées par le joueur).</summary>
-        public void RebuildPresetButtons()
-        {
-            presetRow.Clear();
-            presetButtons.Clear();
-            foreach (var p in sim.Library.Presets)
-            {
-                string id = p.id;
-                var b = Btn(p.name, () => sim.LoadPreset(id));
-                b.tooltip = p.description;
-                b.userData = id;
-                presetButtons.Add(b);
-                presetRow.Add(b);
-            }
         }
 
         // ---------- Saisie de texte ----------
@@ -358,8 +343,8 @@ namespace Creature.UI
             playButton.text = sim.Paused ? "Lecture" : "Pause";
             for (int i = 0; i < speedButtons.Count; i++)
                 speedButtons[i].style.backgroundColor = Mathf.Approximately(SimulationRunner.Speeds[i], sim.Speed) ? Accent : new Color(0.20f, 0.22f, 0.27f);
-            foreach (var b in presetButtons)
-                b.style.backgroundColor = (string)b.userData == brain.Data.id ? Accent : new Color(0.20f, 0.22f, 0.27f);
+            brainMenuButton.text = (sim.BrainData != null ? sim.BrainData.name : "?") + "  ▾";
+            brainMenuButton.style.backgroundColor = brainMenu.IsOpen ? Accent : new Color(0.20f, 0.22f, 0.27f);
             timeLabel.text = $"t = {sim.SimTime:0.0} s   graine {sim.Seed}";
 
             behaviorPanel.Update();

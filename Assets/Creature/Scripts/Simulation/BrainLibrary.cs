@@ -30,6 +30,13 @@ namespace Creature.Simulation
 
         static string BehaviorFolder => Path.Combine(SaveFolder, "Comportements");
         static string PresetFolder => Path.Combine(SaveFolder, "Compositions");
+        static string BrainFolder => Path.Combine(SaveFolder, "Cerveaux");
+        static string ActiveFile => Path.Combine(BrainFolder, "_actif.txt");
+
+        /// <summary>Cerveaux du joueur (dossier Sauvegardes/Cerveaux), enregistrés automatiquement.</summary>
+        public readonly List<BrainData> Brains = new List<BrainData>();
+        /// <summary>Id du dernier cerveau utilisé, ou null.</summary>
+        public string LastBrainId { get; private set; }
 
         public static BrainLibrary Load()
         {
@@ -46,10 +53,17 @@ namespace Creature.Simulation
                     foreach (var f in Directory.GetFiles(BehaviorFolder, "*.json")) lib.ReadBehavior(Path.GetFileName(f), File.ReadAllText(f));
                 if (Directory.Exists(PresetFolder))
                     foreach (var f in Directory.GetFiles(PresetFolder, "*.json")) lib.ReadPreset(Path.GetFileName(f), File.ReadAllText(f), true);
+                if (Directory.Exists(BrainFolder))
+                {
+                    foreach (var f in Directory.GetFiles(BrainFolder, "*.json")) lib.ReadBrain(Path.GetFileName(f), File.ReadAllText(f));
+                    if (File.Exists(ActiveFile)) lib.LastBrainId = File.ReadAllText(ActiveFile).Trim();
+                }
             }
             catch (System.Exception e) { lib.Errors.Add("lecture des sauvegardes : " + e.Message); }
             lib.Behaviors.Sort((a, b) => string.CompareOrdinal(a.id, b.id));
             lib.SortPresets();
+            lib.Brains.Sort((a, b) => string.CompareOrdinal(a.id, b.id));
+            if (lib.GetBrain(lib.LastBrainId) == null) lib.LastBrainId = null;
             return lib;
         }
 
@@ -79,6 +93,18 @@ namespace Creature.Simulation
             catch (System.Exception e) { Errors.Add($"{file} : {e.Message}"); }
         }
 
+        void ReadBrain(string file, string text)
+        {
+            try
+            {
+                var b = JsonUtility.FromJson<BrainData>(text);
+                if (b == null || string.IsNullOrEmpty(b.id)) { Errors.Add($"{file} : id manquant"); return; }
+                Brains.RemoveAll(x => x.id == b.id);
+                Brains.Add(b);
+            }
+            catch (System.Exception e) { Errors.Add($"{file} : {e.Message}"); }
+        }
+
         void SortPresets() => Presets.Sort((a, b) => string.CompareOrdinal(Order(a.id), Order(b.id)));
 
         string Order(string id) => id == "subsomption" ? "0" : id == "schemas" ? "1" : id == "selection" ? "2" : (userPresets.Contains(id) ? "8" : "7") + id;
@@ -101,7 +127,79 @@ namespace Creature.Simulation
             return Presets.Count > 0 ? Presets[0] : null;
         }
 
+        /// <summary>Le préréglage de cet id exactement, ou null.</summary>
+        public BrainData FindPreset(string id)
+        {
+            foreach (var p in Presets) if (p.id == id) return p;
+            return null;
+        }
+
         public bool IsUserPreset(string id) => userPresets.Contains(id);
+
+        // ---------- Cerveaux du joueur ----------
+
+        public BrainData GetBrain(string id)
+        {
+            if (id == null) return null;
+            foreach (var b in Brains) if (b.id == id) return b;
+            return null;
+        }
+
+        /// <summary>Nouvel id et nom par défaut pour un cerveau : cerveau-1, cerveau-2...</summary>
+        public void NextBrainIdentity(out string id, out string name)
+        {
+            int k = 1;
+            while (GetBrain("cerveau-" + k) != null) k++;
+            id = "cerveau-" + k;
+            name = "Cerveau " + k;
+        }
+
+        /// <summary>
+        /// Enregistre un cerveau du joueur (copie) dans Sauvegardes/Cerveaux, avec les comportements
+        /// modifiés qu'il utilise, et le note comme dernier utilisé. Renvoie le chemin, ou null.
+        /// </summary>
+        public string SaveBrain(BrainData brain, out string error, bool makeActive = true)
+        {
+            error = null;
+            if (brain == null || string.IsNullOrEmpty(brain.id)) { error = "cerveau sans id"; return null; }
+            try
+            {
+                var copy = Clone(brain);
+                Directory.CreateDirectory(BrainFolder);
+                string path = Path.Combine(BrainFolder, Safe(copy.id) + ".json");
+                File.WriteAllText(path, JsonUtility.ToJson(copy, true));
+                if (makeActive)
+                {
+                    File.WriteAllText(ActiveFile, copy.id);
+                    LastBrainId = copy.id;
+                }
+                if (copy.behaviors != null)
+                    foreach (var r in copy.behaviors)
+                    {
+                        var b = GetBehavior(r.behavior);
+                        if (b != null && IsModified(b.id)) SaveBehavior(b, out _);
+                    }
+                int i = Brains.FindIndex(x => x.id == copy.id);
+                if (i >= 0) Brains[i] = copy; else Brains.Add(copy);
+                return path;
+            }
+            catch (System.Exception e) { error = e.Message; return null; }
+        }
+
+        /// <summary>Efface un cerveau du joueur (fichier compris).</summary>
+        public bool DeleteBrain(string id, out string error)
+        {
+            error = null;
+            Brains.RemoveAll(b => b.id == id);
+            if (LastBrainId == id) LastBrainId = null;
+            try
+            {
+                string path = Path.Combine(BrainFolder, Safe(id) + ".json");
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (System.Exception e) { error = e.Message; return false; }
+            return true;
+        }
 
         // ---------- Modifications et sauvegarde ----------
 
@@ -186,7 +284,7 @@ namespace Creature.Simulation
         }
 
         /// <summary>
-        /// Enregistre la composition courante comme préréglage (avec les comportements modifiés qu'elle utilise).
+        /// Enregistre la composition courante comme modèle (proposé pour un nouveau cerveau) (avec les comportements modifiés qu'elle utilise).
         /// Renvoie le chemin, ou null.
         /// </summary>
         public string SaveComposition(BrainData brain, string name, out string error)
@@ -211,8 +309,6 @@ namespace Creature.Simulation
                 Presets.Add(copy);
                 userPresets.Add(copy.id);
                 SortPresets();
-                brain.id = copy.id;
-                brain.name = copy.name;
                 return path;
             }
             catch (System.Exception e) { error = e.Message; return null; }

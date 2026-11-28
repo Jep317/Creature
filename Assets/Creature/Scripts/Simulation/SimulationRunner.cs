@@ -54,12 +54,23 @@ namespace Creature.Simulation
 #endif
             Library = BrainLibrary.Load();
             foreach (var e in Library.Errors) Debug.LogWarning("[Creature] " + e);
-            var preset = Library.GetPreset("subsomption");
-            BrainData = preset != null ? BrainLibrary.Clone(preset) : new BrainData { id = "vide", name = "Vide" };
+            // Au lancement : pause, et le dernier cerveau du joueur (ou un premier cerveau pré-rempli,
+            // pas encore enregistré). Le menu des cerveaux s'ouvre pour choisir.
+            Paused = true;
+            var last = Library.GetBrain(Library.LastBrainId);
+            if (last != null)
+            {
+                BrainData = BrainLibrary.Clone(last);
+                savedJson = JsonUtility.ToJson(BrainData);
+            }
+            else BrainData = MakeBrain(Library.FindPreset("subsomption"));
             SetupScene();
             Rebuild();
+            initialJson = JsonUtility.ToJson(BrainData);
             if (GetComponent<UI.HudView>() == null) gameObject.AddComponent<UI.HudView>();
         }
+
+        void OnApplicationQuit() => SaveCurrentBrain(false);
 
         void OnDestroy()
         {
@@ -135,19 +146,101 @@ namespace Creature.Simulation
             Rebuild();
         }
 
-        /// <summary>Charge un préréglage d'architecture sans redémarrer l'expérience.</summary>
-        public void LoadPreset(string id)
+        // ---------- Cerveaux du joueur ----------
+
+        string savedJson;        // dernier état enregistré du cerveau courant (null = jamais enregistré)
+        float lastSaveCheck;
+
+        /// <summary>Vrai si le cerveau courant est déjà dans Sauvegardes/Cerveaux.</summary>
+        public bool CurrentBrainSaved => savedJson != null;
+
+        /// <summary>Nouveau cerveau à partir d'un modèle (null = cerveau vide), avec un id et un nom libres.</summary>
+        BrainData MakeBrain(BrainData template)
         {
-            var p = Library.GetPreset(id);
-            if (p == null) return;
-            BrainData = BrainLibrary.Clone(p);
-            Brain = new BrainRuntime(BrainData, Library.GetBehavior, Seed + StepCount);
-            foreach (var e in Brain.Errors) Debug.LogWarning("[Creature] " + e);
-            BrainChanged?.Invoke();
+            Library.NextBrainIdentity(out string id, out string name);
+            BrainData b;
+            if (template != null)
+            {
+                b = BrainLibrary.Clone(template);
+                b.description = "Créé à partir de « " + template.name + " ». " + (template.description ?? "");
+            }
+            else b = new BrainData { version = BrainMigration.CurrentVersion, description = "Cerveau vide : ajoute des comportements depuis la bibliothèque (bouton + du panneau des comportements)." };
+            b.id = id;
+            b.name = name;
+            return b;
+        }
+
+        /// <summary>
+        /// Enregistre le cerveau courant s'il a changé. force = true l'enregistre même s'il n'a jamais été
+        /// enregistré et n'a pas été modifié (sinon un cerveau pré-rempli intact n'encombre pas la liste).
+        /// </summary>
+        public void SaveCurrentBrain(bool force)
+        {
+            if (BrainData == null || Library == null) return;
+            string json = JsonUtility.ToJson(BrainData);
+            if (json == savedJson) return;
+            if (savedJson == null && !force && json == initialJson) return;
+            if (Library.SaveBrain(BrainData, out string err) != null) savedJson = json;
+            else Debug.LogWarning("[Creature] enregistrement du cerveau : " + err);
+        }
+
+        string initialJson;      // état de départ d'un cerveau pas encore enregistré
+
+        /// <summary>Commence un autre cerveau (le courant est enregistré et reste disponible).</summary>
+        public void NewBrain(string templateId)
+        {
+            SaveCurrentBrain(false);
+            BrainData = MakeBrain(templateId != null ? Library.FindPreset(templateId) : null);
+            savedJson = null;
+            SaveCurrentBrain(true);
+            Paused = true;
+            Rebuild();
+        }
+
+        /// <summary>Revient à un cerveau enregistré.</summary>
+        public void SwitchBrain(string id)
+        {
+            var b = Library.GetBrain(id);
+            if (b == null || (BrainData != null && BrainData.id == id)) return;
+            SaveCurrentBrain(false);
+            BrainData = BrainLibrary.Clone(b);
+            savedJson = null;
+            SaveCurrentBrain(true);   // le note comme dernier utilisé
+            Paused = true;
+            Rebuild();
+        }
+
+        /// <summary>Renomme un cerveau (le courant ou un cerveau enregistré).</summary>
+        public void RenameBrain(string id, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            name = name.Trim();
+            if (BrainData != null && BrainData.id == id)
+            {
+                BrainData.name = name;
+                SaveCurrentBrain(true);
+                BrainChanged?.Invoke();
+                return;
+            }
+            var b = Library.GetBrain(id);
+            if (b == null) return;
+            b.name = name;
+            Library.SaveBrain(b, out _, false);
+        }
+
+        /// <summary>Efface un cerveau enregistré (pas le cerveau courant).</summary>
+        public bool DeleteBrain(string id, out string error)
+        {
+            error = null;
+            if (BrainData != null && BrainData.id == id) { error = "c'est le cerveau en cours"; return false; }
+            return Library.DeleteBrain(id, out error);
         }
 
         /// <summary>À appeler après une modification de la composition (ajout, retrait de comportements...).</summary>
-        public void NotifyBrainChanged() => BrainChanged?.Invoke();
+        public void NotifyBrainChanged()
+        {
+            BrainChanged?.Invoke();
+        }
 
         /// <summary>
         /// Applique une modification des données du cerveau pendant la simulation (éditeur graphique) :
@@ -172,6 +265,13 @@ namespace Creature.Simulation
         void Update()
         {
             if (InputCompat.SpacePressed() && !UI.HudView.IsTyping) TogglePause();
+
+            // Enregistrement automatique du cerveau courant (toutes les 5 s, seulement s'il a changé).
+            if (Time.unscaledTime - lastSaveCheck > 5f)
+            {
+                lastSaveCheck = Time.unscaledTime;
+                SaveCurrentBrain(false);
+            }
 
             if (stepOnce)
             {

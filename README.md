@@ -14,6 +14,16 @@ Unity 6.3 LTS (6000.3.29f1), URP.
 
 Commandes : espace = pause, clic droit + glisser = tourner la caméra, molette = zoom.
 
+Au lancement, la simulation est en pause et la fenêtre « Mes cerveaux » s'ouvre :
+reprendre le dernier cerveau, ou en commencer un autre, vide (aucun comportement, ils restent
+tous disponibles dans la bibliothèque) ou pré-rempli à partir d'un modèle (Subsomption, Schémas,
+Sélection, ou un modèle enregistré). Le bouton « Cerveau : … » de la barre du haut rouvre cette
+fenêtre : on peut avoir plusieurs cerveaux, les renommer, en effacer, et revenir à un ancien.
+Chaque cerveau est enregistré automatiquement (toutes les 5 s s'il a changé, au changement de
+cerveau et en quittant) dans `Sauvegardes/Cerveaux/<id>.json` ; `_actif.txt` note le dernier
+utilisé. « Enregistrer comme modèle » (panneau de droite de la vue générale) ajoute le cerveau
+aux modèles proposés.
+
 ## Architecture (P0a)
 
 - `Scripts/Brain` : noyau C# pur, sans Unity. Graphe de nœuds (perception, condition, logique,

@@ -32,6 +32,7 @@ namespace Creature.EditorTools
             Try("Compatibilité des connecteurs", Compatibility);
             Try("Enregistrement puis rechargement identiques", RoundTrip);
             Try("Préréglages fournis : aucun câble en erreur", Presets);
+            Try("Cerveau vide : se construit et tourne sans rien commander", EmptyBrain);
             string head = $"[Creature] Test du moteur : {passed} réussi(s), {failed} échec(s).";
             if (failed == 0) Debug.Log(head + "\n" + string.Join("\n", report));
             else Debug.LogError(head + "\n" + string.Join("\n", report));
@@ -97,6 +98,17 @@ namespace Creature.EditorTools
 
         static LinkData L(string type, string src, string srcNode, string tgt, string tgtNode, float thr = 0.1f, float hold = 0f) =>
             new LinkData { id = type + src + tgt + tgtNode, type = type, source = src, sourceNode = srcNode, target = tgt, targetNode = tgtNode, targetPort = "", threshold = thr, hold = hold };
+
+        static void EmptyBrain()
+        {
+            var data = new BrainData { id = "vide", name = "Vide", version = BrainMigration.CurrentVersion };
+            var b = new BrainRuntime(data, id => null, 1);
+            Check(b.Errors.Count == 0, "erreurs : " + string.Join(" ; ", b.Errors));
+            Steps(b, 10);
+            Check(b.Proposals.Count == 0 && b.Dominant == null, "un cerveau vide ne doit rien proposer");
+            var back = JsonUtility.FromJson<BrainData>(JsonUtility.ToJson(data));
+            Check(back.behaviors != null && back.behaviors.Length == 0, "rechargement du cerveau vide");
+        }
 
         static void Steps(BrainRuntime b, int n) { var board = new SignalBoard(); for (int i = 0; i < n; i++) b.Step(board, 0.02f, i * 0.02f); }
 
