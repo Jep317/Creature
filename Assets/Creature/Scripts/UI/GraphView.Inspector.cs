@@ -50,7 +50,7 @@ namespace Creature.UI
 
         void Section(string t) => inspector.Add(HudView.Section(t));
 
-        VisualElement Row(string label, VisualElement field, float labelWidth = 82f)
+        VisualElement Row(string label, VisualElement field, float labelWidth = 76f)
         {
             var row = new VisualElement();
             row.style.flexDirection = FlexDirection.Row;

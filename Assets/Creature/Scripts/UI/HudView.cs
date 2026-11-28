@@ -199,6 +199,9 @@ namespace Creature.UI
             f.style.marginTop = f.style.marginBottom = 1;
             if (width > 0f) f.style.width = width;
             else f.style.flexGrow = 1;
+            f.style.minWidth = 0;
+            f.style.flexShrink = 1;
+            DarkInput(f);
             f.RegisterCallback<FocusInEvent>(e => typingField = f);
             f.RegisterCallback<FocusOutEvent>(e => { if (typingField == f) typingField = null; });
             f.RegisterValueChangedCallback(e => onCommit(e.newValue));
@@ -217,6 +220,17 @@ namespace Creature.UI
             return f;
         }
 
+        /// <summary>Zone de saisie sombre, texte clair (le thème par défaut est clair, le texte hérité aussi).</summary>
+        static void DarkInput(VisualElement field)
+        {
+            var input = field.Q(className: "unity-base-field__input");
+            if (input == null) return;
+            input.style.backgroundColor = new Color(0.07f, 0.08f, 0.10f);
+            input.style.color = TextColor;
+            input.style.borderTopColor = input.style.borderBottomColor = input.style.borderLeftColor = input.style.borderRightColor = new Color(0.32f, 0.35f, 0.42f);
+            input.style.borderTopWidth = input.style.borderBottomWidth = input.style.borderLeftWidth = input.style.borderRightWidth = 1;
+        }
+
         public static string Num(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
 
         public static bool TryNum(string s, out float v) =>
@@ -232,6 +246,9 @@ namespace Creature.UI
             d.style.marginTop = d.style.marginBottom = 1;
             if (width > 0f) d.style.width = width;
             else d.style.flexGrow = 1;
+            d.style.minWidth = 0;
+            d.style.flexShrink = 1;
+            DarkInput(d);
             d.RegisterValueChangedCallback(e => onChange(labels.IndexOf(e.newValue)));
             return d;
         }

@@ -137,7 +137,8 @@ namespace Creature.UI
             body.Add(scroll);
 
             inspectorScroll = new ScrollView(ScrollViewMode.Vertical);
-            inspectorScroll.style.width = 270;
+            inspectorScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            inspectorScroll.style.width = 310;
             inspectorScroll.style.marginLeft = 6;
             inspectorScroll.style.backgroundColor = new Color(0.12f, 0.13f, 0.17f, 0.95f);
             HudView.Radius(inspectorScroll, 4);

@@ -46,6 +46,7 @@ namespace Creature.Brain
             InputMult = new float[n];
             if (data.parameters != null)
                 foreach (var p in data.parameters) if (p != null && p.key != null) prm[p.key] = p.value;
+            ClearModifiers();
         }
 
         public string Id => Data.id;

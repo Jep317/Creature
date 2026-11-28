@@ -91,41 +91,20 @@ namespace Creature.UI
             var box = Box(p.x, p.y, NodeW, NodeH(n));
             nodeBoxes[n.Id] = box;
             var cat = CategoryColor(n.Def.Category);
-            var head = new VisualElement { pickingMode = PickingMode.Ignore };
-            head.style.flexDirection = FlexDirection.Row;
-            head.style.justifyContent = Justify.SpaceBetween;
-            var title = HudView.Text(string.IsNullOrEmpty(n.Data.label) ? n.Def.Label : n.Data.label, 12, true);
-            title.style.overflow = Overflow.Hidden;
-            title.style.maxWidth = NodeW - 56;
-            title.pickingMode = PickingMode.Ignore;
-            head.Add(title);
-            var outVal = HudView.Text("", 12, true, cat);
-            outVal.style.marginRight = 6;
-            outVal.pickingMode = PickingMode.Ignore;
-            head.Add(outVal);
-            box.Add(head);
+            // Tout est placé en absolu pour que les textes soient alignés exactement sur les ports
+            // (positions mesurées depuis l'intérieur de la bordure, comme les ports).
+            var title = Place(HudView.Text(string.IsNullOrEmpty(n.Data.label) ? n.Def.Label : n.Data.label, 12, true), box, 4.5f, 48f, 1f, 16f);
+            var outVal = Place(HudView.Text("", 12, true, cat), box, NodeW - 52f, 10f, 1f, 16f);
+            outVal.style.unityTextAlign = TextAnchor.MiddleRight;
             string sub = n.Def.Label + (n.Def.Type == "sense" ? " · " + n.Data.signal : n.Def.IsAction ? " · canal " + n.Def.Channel : "");
-            var subLabel = HudView.Text(sub, 10, false, cat);
-            subLabel.style.overflow = Overflow.Hidden;
-            subLabel.pickingMode = PickingMode.Ignore;
-            box.Add(subLabel);
+            Place(HudView.Text(sub, 10, false, cat), box, 4.5f, 8f, 17f, 14f);
 
             var inputs = new Label[n.Def.Inputs.Length];
             for (int i = 0; i < inputs.Length; i++)
-            {
-                inputs[i] = HudView.Text("", 11, false, HudView.DimText);
-                inputs[i].style.height = PortH;
-                inputs[i].style.marginLeft = 4;
-                inputs[i].pickingMode = PickingMode.Ignore;
-                box.Add(inputs[i]);
-            }
+                inputs[i] = Place(HudView.Text("", 11, false, HudView.DimText), box, 10f, 4f, HeaderH + PortH * i - 1.5f, PortH);
             Label status = null;
             if (n.Def.IsAction)
-            {
-                status = HudView.Text("", 11, true);
-                status.pickingMode = PickingMode.Ignore;
-                box.Add(status);
-            }
+                status = Place(HudView.Text("", 11, true), box, 4.5f, 4f, HeaderH + PortH * inputs.Length, 16f);
 
             // --- Ports ---
             string id = n.Id;
@@ -233,6 +212,24 @@ namespace Creature.UI
                     else { status.text = "émise, non retenue"; status.style.color = HudView.DimText; }
                 }
             });
+        }
+
+        /// <summary>Place un texte en position absolue dans un nœud (une ligne, coupée si trop longue).</summary>
+        static Label Place(Label l, VisualElement box, float left, float right, float top, float height)
+        {
+            l.pickingMode = PickingMode.Ignore;
+            l.style.position = Position.Absolute;
+            l.style.left = left;
+            l.style.right = right;
+            l.style.top = top;
+            l.style.height = height;
+            l.style.marginTop = l.style.marginBottom = l.style.marginLeft = l.style.marginRight = 0;
+            l.style.paddingTop = l.style.paddingBottom = l.style.paddingLeft = l.style.paddingRight = 0;
+            l.style.unityTextAlign = TextAnchor.MiddleLeft;
+            l.style.overflow = Overflow.Hidden;
+            l.style.whiteSpace = WhiteSpace.NoWrap;
+            box.Add(l);
+            return l;
         }
 
         static string NodeTitle(NodeRuntime n) => string.IsNullOrEmpty(n.Data.label) ? n.Def.Label : n.Data.label;
