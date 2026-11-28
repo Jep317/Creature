@@ -1,0 +1,69 @@
+{
+  "id": "selection",
+  "name": "Sélection d'action",
+  "description": "Sur chaque canal, l'action la plus activée l'emporte. Fuir inhibe Chercher.",
+  "behaviors": [
+    {
+      "behavior": "errer",
+      "instance": "errer",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "eviter",
+      "instance": "eviter",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "chercher",
+      "instance": "chercher",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "fuir",
+      "instance": "fuir",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "senourrir",
+      "instance": "senourrir",
+      "gain": 1.0,
+      "enabled": true
+    }
+  ],
+  "links": [
+    {
+      "id": "fuir|chercher",
+      "type": "inhibit",
+      "source": "fuir",
+      "sourceNode": "",
+      "target": "chercher",
+      "targetNode": "",
+      "targetPort": "",
+      "threshold": 0.2,
+      "hold": 0.5,
+      "gain": 1.0
+    }
+  ],
+  "channels": [
+    {
+      "channel": "move",
+      "rule": "max"
+    },
+    {
+      "channel": "turn",
+      "rule": "max"
+    },
+    {
+      "channel": "look",
+      "rule": "max"
+    },
+    {
+      "channel": "eat",
+      "rule": "max"
+    }
+  ]
+}

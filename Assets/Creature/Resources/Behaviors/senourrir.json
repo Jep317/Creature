@@ -1,0 +1,25 @@
+{
+  "id": "senourrir",
+  "name": "Se nourrir",
+  "icon": "o",
+  "color": "#BD10E0",
+  "description": "Quand la créature touche de la nourriture et a un peu faim, elle s'arrête et mange. Combine deux actions : s'arrêter et manger.",
+  "nodes": [
+    { "id": "contact", "type": "sense", "signal": "toucher.nourriture", "label": "Touche nourriture", "x": 0, "y": 0 },
+    { "id": "faim", "type": "sense", "signal": "interne.faim", "label": "Faim", "x": 0, "y": 110 },
+    { "id": "affame", "type": "threshold", "label": "A faim ?", "x": 220, "y": 110, "parameters": [ { "key": "threshold", "value": 0.15 } ] },
+    { "id": "manger", "type": "and", "label": "Contact ET faim", "x": 440, "y": 50 },
+    { "id": "eat", "type": "eat", "label": "Manger", "x": 660, "y": 0 },
+    { "id": "stop", "type": "move", "label": "S'arrêter", "x": 660, "y": 130, "parameters": [ { "key": "speed", "value": 0.0 } ] }
+  ],
+  "wires": [
+    { "from": "faim", "to": "affame", "toPort": "in" },
+    { "from": "contact", "to": "manger", "toPort": "a" },
+    { "from": "affame", "to": "manger", "toPort": "b" },
+    { "from": "manger", "to": "eat", "toPort": "activation" },
+    { "from": "manger", "to": "stop", "toPort": "activation" }
+  ],
+  "exposed": [
+    { "label": "Seuil de faim", "node": "affame", "key": "threshold", "min": 0, "max": 1 }
+  ]
+}

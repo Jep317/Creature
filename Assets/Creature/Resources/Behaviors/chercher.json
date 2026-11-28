@@ -1,0 +1,26 @@
+{
+  "id": "chercher",
+  "name": "Chercher la nourriture",
+  "icon": "?",
+  "color": "#7ED321",
+  "description": "Quand la créature a faim et voit de la nourriture, elle la regarde et se dirige vers elle. Combine deux actions : regarder et se déplacer.",
+  "nodes": [
+    { "id": "vue", "type": "sense", "signal": "vision.nourriture.vue", "label": "Nourriture vue", "x": 0, "y": 0 },
+    { "id": "faim", "type": "sense", "signal": "interne.faim", "label": "Faim", "x": 0, "y": 110 },
+    { "id": "angle", "type": "sense", "signal": "vision.nourriture.angle", "label": "Direction nourriture", "x": 0, "y": 220 },
+    { "id": "envie", "type": "multiply", "label": "Faim x vue", "x": 220, "y": 50 },
+    { "id": "move", "type": "move", "label": "Se déplacer", "x": 440, "y": 50, "parameters": [ { "key": "speed", "value": 0.8 } ] },
+    { "id": "look", "type": "look", "label": "Regarder vers", "x": 440, "y": 200 }
+  ],
+  "wires": [
+    { "from": "vue", "to": "envie", "toPort": "a" },
+    { "from": "faim", "to": "envie", "toPort": "b" },
+    { "from": "envie", "to": "move", "toPort": "activation" },
+    { "from": "angle", "to": "move", "toPort": "angle" },
+    { "from": "envie", "to": "look", "toPort": "activation" },
+    { "from": "angle", "to": "look", "toPort": "angle" }
+  ],
+  "exposed": [
+    { "label": "Vitesse d'approche", "node": "move", "key": "speed", "min": 0, "max": 1 }
+  ]
+}

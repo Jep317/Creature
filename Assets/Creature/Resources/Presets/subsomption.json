@@ -1,0 +1,177 @@
+{
+  "id": "subsomption",
+  "name": "Subsomption (Brooks)",
+  "description": "Couches de comportements : chaque couche supérieure supprime le déplacement des couches inférieures quand elle agit (Éviter > Fuir > Se nourrir > Chercher > Errer). Pas d'arbitre : le câblage décide.",
+  "behaviors": [
+    {
+      "behavior": "errer",
+      "instance": "errer",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "eviter",
+      "instance": "eviter",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "chercher",
+      "instance": "chercher",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "fuir",
+      "instance": "fuir",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "senourrir",
+      "instance": "senourrir",
+      "gain": 1.0,
+      "enabled": true
+    }
+  ],
+  "links": [
+    {
+      "id": "eviter>fuir",
+      "type": "suppress",
+      "source": "eviter",
+      "sourceNode": "move",
+      "target": "fuir",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "eviter>senourrir",
+      "type": "suppress",
+      "source": "eviter",
+      "sourceNode": "move",
+      "target": "senourrir",
+      "targetNode": "stop",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "eviter>chercher",
+      "type": "suppress",
+      "source": "eviter",
+      "sourceNode": "move",
+      "target": "chercher",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "eviter>errer",
+      "type": "suppress",
+      "source": "eviter",
+      "sourceNode": "move",
+      "target": "errer",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "fuir>senourrir",
+      "type": "suppress",
+      "source": "fuir",
+      "sourceNode": "move",
+      "target": "senourrir",
+      "targetNode": "stop",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "fuir>chercher",
+      "type": "suppress",
+      "source": "fuir",
+      "sourceNode": "move",
+      "target": "chercher",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "fuir>errer",
+      "type": "suppress",
+      "source": "fuir",
+      "sourceNode": "move",
+      "target": "errer",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "senourrir>chercher",
+      "type": "suppress",
+      "source": "senourrir",
+      "sourceNode": "stop",
+      "target": "chercher",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "senourrir>errer",
+      "type": "suppress",
+      "source": "senourrir",
+      "sourceNode": "stop",
+      "target": "errer",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    },
+    {
+      "id": "chercher>errer",
+      "type": "suppress",
+      "source": "chercher",
+      "sourceNode": "move",
+      "target": "errer",
+      "targetNode": "move",
+      "targetPort": "",
+      "threshold": 0.15,
+      "hold": 0.3,
+      "gain": 1.0
+    }
+  ],
+  "channels": [
+    {
+      "channel": "move",
+      "rule": "direct"
+    },
+    {
+      "channel": "turn",
+      "rule": "direct"
+    },
+    {
+      "channel": "look",
+      "rule": "direct"
+    },
+    {
+      "channel": "eat",
+      "rule": "direct"
+    }
+  ]
+}

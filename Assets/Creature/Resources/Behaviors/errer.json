@@ -1,0 +1,22 @@
+{
+  "id": "errer",
+  "name": "Errer",
+  "icon": "~",
+  "color": "#8E9AAF",
+  "description": "Avance au hasard en changeant doucement de direction. Faible activation permanente : il s'exprime quand rien d'autre ne se passe.",
+  "nodes": [
+    { "id": "bruit", "type": "noise", "label": "Bruit", "x": 0, "y": 40, "parameters": [ { "key": "rate", "value": 0.6 } ] },
+    { "id": "amplitude", "type": "multiply", "label": "Amplitude", "x": 220, "y": 40, "parameters": [ { "key": "b", "value": 1.2 } ] },
+    { "id": "move", "type": "move", "label": "Se déplacer", "x": 440, "y": 40, "parameters": [ { "key": "activation", "value": 0.25 }, { "key": "speed", "value": 0.5 } ] }
+  ],
+  "wires": [
+    { "from": "bruit", "to": "amplitude", "toPort": "a" },
+    { "from": "amplitude", "to": "move", "toPort": "angle" }
+  ],
+  "exposed": [
+    { "label": "Activation", "node": "move", "key": "activation", "min": 0, "max": 1 },
+    { "label": "Vitesse", "node": "move", "key": "speed", "min": 0, "max": 1 },
+    { "label": "Amplitude des virages", "node": "amplitude", "key": "b", "min": 0, "max": 3 },
+    { "label": "Fréquence des virages", "node": "bruit", "key": "rate", "min": 0.05, "max": 3 }
+  ]
+}

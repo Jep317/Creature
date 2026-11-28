@@ -1,0 +1,69 @@
+{
+  "id": "schemas",
+  "name": "Schémas moteurs",
+  "description": "Tous les comportements agissent en même temps ; leurs déplacements s'additionnent selon leur activation. La peur réduit l'envie de chercher (modulation).",
+  "behaviors": [
+    {
+      "behavior": "errer",
+      "instance": "errer",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "eviter",
+      "instance": "eviter",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "chercher",
+      "instance": "chercher",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "fuir",
+      "instance": "fuir",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "senourrir",
+      "instance": "senourrir",
+      "gain": 1.0,
+      "enabled": true
+    }
+  ],
+  "links": [
+    {
+      "id": "fuir~chercher",
+      "type": "modulate",
+      "source": "fuir",
+      "sourceNode": "",
+      "target": "chercher",
+      "targetNode": "",
+      "targetPort": "",
+      "threshold": 0.0,
+      "hold": 0.0,
+      "gain": -1.0
+    }
+  ],
+  "channels": [
+    {
+      "channel": "move",
+      "rule": "sum"
+    },
+    {
+      "channel": "turn",
+      "rule": "sum"
+    },
+    {
+      "channel": "look",
+      "rule": "average"
+    },
+    {
+      "channel": "eat",
+      "rule": "sum"
+    }
+  ]
+}
