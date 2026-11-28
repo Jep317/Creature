@@ -24,7 +24,8 @@ namespace Creature.Simulation
                 Yaw += d.x * 0.25f;
                 Pitch = Mathf.Clamp(Pitch - d.y * 0.25f, 10f, 85f);
             }
-            Distance = Mathf.Clamp(Distance - InputCompat.Scroll() * 1.2f, 3f, 30f);
+            if (!UI.HudView.PointerOverWindow)
+                Distance = Mathf.Clamp(Distance - InputCompat.Scroll() * 1.2f, 3f, 30f);
             if (Target != null) focus = Vector3.Lerp(focus, Target.position, 1f - Mathf.Exp(-4f * Time.unscaledDeltaTime));
             var rot = Quaternion.Euler(Pitch, Yaw, 0f);
             transform.position = focus - rot * Vector3.forward * Distance;

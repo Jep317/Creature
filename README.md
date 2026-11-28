@@ -24,3 +24,23 @@ Commandes : espace = pause, clic droit + glisser = tourner la caméra, molette =
 - `Scripts/Simulation` : monde, corps, capteurs, couche motrice, locomotion bipède simplifiée
   (interchangeable), boucle de simulation déterministe.
 - `Scripts/UI` : interface provisoire.
+
+## Éditeur graphique (P0b)
+
+Bouton « Vue cerveau » (ou « Graphe » dans le panneau des comportements). Tout s'applique
+pendant la simulation, sans redémarrer.
+
+- Onglet d'un comportement : glisser un nœud pour le déplacer ; relier = clic sur le rond de
+  sortie (à droite) puis sur une entrée (à gauche) ; clic sur une entrée reliée = la débrancher.
+  L'inspecteur à droite permet d'ajouter des nœuds, de régler les valeurs, de choisir le signal
+  d'une perception, d'exposer un réglage en curseur et de supprimer un nœud.
+- « + Nouveau comportement » crée un comportement vide ; « Faire une variante » crée une copie
+  modifiable qui remplace l'original dans la composition.
+- Onglet Cerveau : cliquer sur un lien pour changer son type, sa source, sa cible (comportement
+  entier, sortie d'un nœud ou entrée précise) et ses réglages ; « + Nouveau lien ».
+- Enregistrement en JSON dans `Sauvegardes/` à la racine du projet (`Comportements/`,
+  `Compositions/`). Un comportement enregistré remplace celui du jeu de même identifiant.
+  Les compositions enregistrées apparaissent dans les boutons d'architecture.
+
+Les opérations d'édition (`Scripts/Brain/GraphEditing.cs`) ne modifient que les données ; le
+moteur est ensuite reconstruit en gardant l'état interne de ce qui n'a pas changé.

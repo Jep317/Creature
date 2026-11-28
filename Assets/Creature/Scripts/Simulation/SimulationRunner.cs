@@ -149,6 +149,18 @@ namespace Creature.Simulation
         /// <summary>À appeler après une modification de la composition (ajout, retrait de comportements...).</summary>
         public void NotifyBrainChanged() => BrainChanged?.Invoke();
 
+        /// <summary>
+        /// Applique une modification des données du cerveau pendant la simulation (éditeur graphique) :
+        /// le moteur est reconstruit en gardant l'état interne de ce qui n'a pas changé.
+        /// structural = true : les vues (panneau, éditeur) sont aussi reconstruites.
+        /// </summary>
+        public void ApplyEdit(bool structural)
+        {
+            Brain.Build();
+            foreach (var e in Brain.Errors) Debug.LogWarning("[Creature] " + e);
+            if (structural) BrainChanged?.Invoke();
+        }
+
         public void TogglePause() => Paused = !Paused;
 
         public void StepOnce()
@@ -159,7 +171,7 @@ namespace Creature.Simulation
 
         void Update()
         {
-            if (InputCompat.SpacePressed()) TogglePause();
+            if (InputCompat.SpacePressed() && !UI.HudView.IsTyping) TogglePause();
 
             if (stepOnce)
             {

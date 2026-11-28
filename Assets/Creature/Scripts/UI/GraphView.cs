@@ -7,12 +7,16 @@ using UnityEngine.UIElements;
 namespace Creature.UI
 {
     /// <summary>
-    /// Éditeur graphique (P0a : lecture seule) et vue cerveau.
-    /// Il lit directement le graphe exécuté par le moteur : ce que l'on voit est ce qui tourne.
-    /// - Onglet "Cerveau" : comportements, liens entre comportements, canaux moteurs et commandes finales.
-    /// - Un onglet par comportement : ses nœuds et connexions, surlignés en temps réel.
+    /// Éditeur graphique et vue cerveau (P0b : édition).
+    /// Il lit et modifie directement le graphe exécuté par le moteur : ce que l'on voit est ce qui tourne,
+    /// et chaque modification s'applique pendant la simulation.
+    /// - Onglet "Cerveau" : comportements, liens entre comportements (modifiables), canaux moteurs.
+    /// - Un onglet par comportement : ses nœuds et connexions (ajout, déplacement, liaison, suppression).
+    /// - À droite : l'inspecteur de l'élément sélectionné.
+    /// Fichiers : GraphView.cs (fenêtre, vue cerveau), GraphView.Behavior.cs (graphe d'un comportement),
+    /// GraphView.Inspector.cs (inspecteur).
     /// </summary>
-    public sealed class GraphView
+    public sealed partial class GraphView
     {
         readonly SimulationRunner sim;
         readonly VisualElement window;
@@ -20,19 +24,34 @@ namespace Creature.UI
         readonly ScrollView scroll;
         readonly VisualElement canvas;
         readonly VisualElement lineLayer;
+        readonly VisualElement wireLayer;
         readonly VisualElement nodeLayer;
+        readonly ScrollView inspectorScroll;
+        readonly VisualElement inspector;
         readonly Label hint;
+        readonly Label status;
+        readonly Button maxButton;
 
         string current = "";   // "" = vue cerveau, sinon instance du comportement affiché
+        bool maximized;
         readonly List<System.Action> updaters = new List<System.Action>();
+        readonly List<System.Action> wireUpdaters = new List<System.Action>();
+        readonly List<System.Action> inspectorUpdaters = new List<System.Action>();
         readonly List<(Button b, string id)> tabButtons = new List<(Button, string)>();
 
+        /// <summary>Appelé quand la liste des préréglages change (composition enregistrée).</summary>
+        public System.Action PresetsChanged;
+
         public bool IsOpen => window.style.display == DisplayStyle.Flex;
+
+        BrainLibrary Library => sim.Library;
 
         static readonly Color Dim = new Color(0.45f, 0.48f, 0.55f);
         static readonly Color Off = new Color(0.30f, 0.32f, 0.37f);
         static readonly Color Warn = new Color(1f, 0.55f, 0.30f);
+        static readonly Color Selected = new Color(1f, 1f, 1f);
         static readonly Color NodeBg = new Color(0.14f, 0.15f, 0.19f, 0.98f);
+        static readonly Color ButtonBg = new Color(0.20f, 0.22f, 0.27f);
 
         public static Color CategoryColor(NodeCategory c)
         {
@@ -47,22 +66,39 @@ namespace Creature.UI
             return Color.white;
         }
 
+        public static string CategoryLabel(NodeCategory c)
+        {
+            switch (c)
+            {
+                case NodeCategory.Perception: return "Perceptions";
+                case NodeCategory.Source: return "Sources";
+                case NodeCategory.Condition: return "Conditions";
+                case NodeCategory.Logic: return "Logique et calcul";
+                case NodeCategory.Action: return "Actions";
+            }
+            return "";
+        }
+
         public GraphView(SimulationRunner sim, VisualElement root)
         {
             this.sim = sim;
             window = HudView.Panel();
             window.style.position = Position.Absolute;
-            window.style.left = 356; window.style.right = 306; window.style.top = 64; window.style.bottom = 76;
             window.style.display = DisplayStyle.None;
+            window.RegisterCallback<PointerEnterEvent>(e => HudView.PointerOverWindow = true);
+            window.RegisterCallback<PointerLeaveEvent>(e => HudView.PointerOverWindow = false);
 
             var head = new VisualElement();
             head.style.flexDirection = FlexDirection.Row;
             head.style.alignItems = Align.Center;
-            var title = HudView.Text("Éditeur graphique (lecture seule)", 15, true);
+            var title = HudView.Text("Éditeur graphique", 15, true);
             title.style.flexGrow = 1;
             head.Add(title);
+            maxButton = HudView.Btn("Agrandir", () => { maximized = !maximized; ApplyWindowRect(); });
+            head.Add(maxButton);
             head.Add(HudView.Btn("Fermer", Close));
             window.Add(head);
+            ApplyWindowRect();
 
             tabs = new VisualElement();
             tabs.style.flexDirection = FlexDirection.Row;
@@ -73,8 +109,16 @@ namespace Creature.UI
             hint = HudView.Text("", 11, false, HudView.DimText);
             hint.style.whiteSpace = WhiteSpace.Normal;
             hint.style.marginTop = 2;
-            hint.style.marginBottom = 4;
             window.Add(hint);
+            status = HudView.Text("", 11, true, Warn);
+            status.style.whiteSpace = WhiteSpace.Normal;
+            status.style.marginBottom = 4;
+            window.Add(status);
+
+            var body = new VisualElement();
+            body.style.flexDirection = FlexDirection.Row;
+            body.style.flexGrow = 1;
+            window.Add(body);
 
             scroll = new ScrollView(ScrollViewMode.VerticalAndHorizontal);
             scroll.style.flexGrow = 1;
@@ -82,22 +126,52 @@ namespace Creature.UI
             HudView.Radius(scroll, 4);
             canvas = new VisualElement();
             canvas.style.position = Position.Relative;
-            lineLayer = new VisualElement { pickingMode = PickingMode.Ignore };
-            lineLayer.style.position = Position.Absolute;
-            lineLayer.style.left = 0; lineLayer.style.top = 0;
-            nodeLayer = new VisualElement();
-            nodeLayer.style.position = Position.Absolute;
-            nodeLayer.style.left = 0; nodeLayer.style.top = 0;
+            lineLayer = Layer(PickingMode.Ignore);
+            wireLayer = Layer(PickingMode.Ignore);
+            nodeLayer = Layer(PickingMode.Ignore);
             canvas.Add(lineLayer);
+            canvas.Add(wireLayer);
             canvas.Add(nodeLayer);
+            canvas.RegisterCallback<PointerDownEvent>(OnCanvasPointerDown);
             scroll.Add(canvas);
-            window.Add(scroll);
+            body.Add(scroll);
+
+            inspectorScroll = new ScrollView(ScrollViewMode.Vertical);
+            inspectorScroll.style.width = 270;
+            inspectorScroll.style.marginLeft = 6;
+            inspectorScroll.style.backgroundColor = new Color(0.12f, 0.13f, 0.17f, 0.95f);
+            HudView.Radius(inspectorScroll, 4);
+            inspector = new VisualElement();
+            inspector.style.paddingLeft = inspector.style.paddingRight = 8;
+            inspector.style.paddingTop = inspector.style.paddingBottom = 6;
+            inspectorScroll.Add(inspector);
+            body.Add(inspectorScroll);
             root.Add(window);
+        }
+
+        static VisualElement Layer(PickingMode mode)
+        {
+            var e = new VisualElement { pickingMode = mode };
+            e.style.position = Position.Absolute;
+            e.style.left = 0; e.style.top = 0; e.style.right = 0; e.style.bottom = 0;
+            return e;
+        }
+
+        void ApplyWindowRect()
+        {
+            window.style.left = maximized ? 8 : 356;
+            window.style.right = maximized ? 8 : 306;
+            window.style.top = 64;
+            window.style.bottom = maximized ? 8 : 76;
+            maxButton.text = maximized ? "Réduire" : "Agrandir";
         }
 
         public void Open(string instance)
         {
             current = instance ?? "";
+            selectedNode = null;
+            selectedLink = null;
+            pendingFrom = null;
             window.style.display = DisplayStyle.Flex;
             Rebuild();
         }
@@ -108,26 +182,63 @@ namespace Creature.UI
             else Open(current);
         }
 
-        public void Close() => window.style.display = DisplayStyle.None;
+        public void Close()
+        {
+            window.style.display = DisplayStyle.None;
+            HudView.PointerOverWindow = false;
+        }
+
+        void Show(string message) => status.text = message ?? "";
 
         public void Rebuild()
         {
             tabs.Clear();
             tabButtons.Clear();
             AddTab("Cerveau", "");
-            foreach (var b in sim.Brain.Behaviors) AddTab(b.Name, b.Instance);
+            foreach (var b in sim.Brain.Behaviors)
+                AddTab(b.Name + (Library.IsModified(b.Data.id) ? " •" : ""), b.Instance);
+            var plus = HudView.Btn("+ Nouveau comportement", CreateBehavior);
+            plus.style.height = 22;
+            plus.style.fontSize = 12;
+            plus.style.marginLeft = 8;
+            plus.tooltip = "Crée un comportement vide et l'ajoute à la composition";
+            tabs.Add(plus);
 
             lineLayer.Clear();
+            wireLayer.Clear();
             nodeLayer.Clear();
             updaters.Clear();
+            wireUpdaters.Clear();
+            nodeBoxes.Clear();
             if (current != "" && sim.Brain.Find(current) == null) current = "";
-            if (current == "") BuildBrain();
-            else BuildBehavior(sim.Brain.Find(current));
+            if (selectedLink != null && System.Array.IndexOf(sim.BrainData.links ?? new LinkData[0], selectedLink) < 0) selectedLink = null;
+            if (current == "")
+            {
+                selectedNode = null;
+                pendingFrom = null;
+                BuildBrain();
+            }
+            else
+            {
+                var b = sim.Brain.Find(current);
+                if (selectedNode != null && b.Node(selectedNode) == null) selectedNode = null;
+                if (pendingFrom != null && b.Node(pendingFrom) == null) pendingFrom = null;
+                BuildBehavior(b);
+            }
+            BuildInspector();
         }
 
         void AddTab(string label, string id)
         {
-            var b = HudView.Btn(label, () => { current = id; Rebuild(); });
+            var b = HudView.Btn(label, () =>
+            {
+                current = id;
+                selectedNode = null;
+                selectedLink = null;
+                pendingFrom = null;
+                Show("");
+                Rebuild();
+            });
             b.style.height = 22;
             b.style.fontSize = 12;
             b.style.marginBottom = 2;
@@ -139,8 +250,22 @@ namespace Creature.UI
         {
             if (!IsOpen) return;
             foreach (var (b, id) in tabButtons)
-                b.style.backgroundColor = id == current ? HudView.Accent : new Color(0.20f, 0.22f, 0.27f);
+                b.style.backgroundColor = id == current ? HudView.Accent : ButtonBg;
             foreach (var u in updaters) u();
+            foreach (var u in wireUpdaters) u();
+            foreach (var u in inspectorUpdaters) u();
+        }
+
+        void OnCanvasPointerDown(PointerDownEvent e)
+        {
+            if (e.button != 0) return;
+            // Clic dans le vide : annule une liaison en cours et désélectionne.
+            bool changed = selectedNode != null || selectedLink != null || pendingFrom != null;
+            if (pendingFrom != null) Show("Liaison annulée.");
+            selectedNode = null;
+            selectedLink = null;
+            pendingFrom = null;
+            if (changed) BuildInspector();
         }
 
         // ---------- Primitives de dessin ----------
@@ -148,10 +273,9 @@ namespace Creature.UI
         sealed class Line
         {
             public VisualElement El;
-            public float Thickness = 1.5f;
         }
 
-        Line AddLine(Vector2 a, Vector2 b)
+        Line AddLine(VisualElement layer, List<System.Action> ups, Vector2 a, Vector2 b)
         {
             var el = new VisualElement { pickingMode = PickingMode.Ignore };
             el.style.position = Position.Absolute;
@@ -164,7 +288,7 @@ namespace Creature.UI
             el.style.transformOrigin = new TransformOrigin(Length.Percent(0), Length.Percent(0), 0f);
             el.style.rotate = new Rotate(new Angle(Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg, AngleUnit.Degree));
             el.style.backgroundColor = Off;
-            lineLayer.Add(el);
+            layer.Add(el);
             // petit point à l'arrivée
             var dot = new VisualElement { pickingMode = PickingMode.Ignore };
             dot.style.position = Position.Absolute;
@@ -172,11 +296,12 @@ namespace Creature.UI
             dot.style.width = 6; dot.style.height = 6;
             HudView.Radius(dot, 3);
             dot.style.backgroundColor = Off;
-            lineLayer.Add(dot);
-            var line = new Line { El = el };
-            updaters.Add(() => dot.style.backgroundColor = el.style.backgroundColor);
-            return line;
+            layer.Add(dot);
+            ups.Add(() => dot.style.backgroundColor = el.style.backgroundColor);
+            return new Line { El = el };
         }
+
+        Line AddLine(Vector2 a, Vector2 b) => AddLine(lineLayer, updaters, a, b);
 
         static void SetLine(Line l, Color c, float thickness)
         {
@@ -207,130 +332,21 @@ namespace Creature.UI
 
         void SetCanvasSize(float w, float h)
         {
-            canvas.style.width = w;
-            canvas.style.height = h;
+            canvas.style.width = Mathf.Max(w, 1200f);
+            canvas.style.height = Mathf.Max(h, 800f);
         }
 
         static string F(float v) => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 
         static string BlockText(BlockState s) => s == BlockState.Suppressed ? "supprimée" : s == BlockState.Inhibited ? "inhibée" : "";
 
-        // ---------- Vue d'un comportement ----------
-
-        const float NodeW = 170f;
-        const float HeaderH = 34f;
-        const float PortH = 16f;
-        const float Margin = 20f;
-
-        static float NodeH(NodeRuntime n) => HeaderH + PortH * n.Def.Inputs.Length + (n.Def.IsAction ? 18f : 4f);
-
-        void BuildBehavior(BehaviorRuntime b)
-        {
-            hint.text = b.Data.description +
-                "\nUn nœud s'allume quand sa sortie est non nulle ; une connexion s'épaissit avec la valeur qu'elle transporte. " +
-                "Les entrées touchées par un lien d'un autre comportement apparaissent en orange.";
-            var pos = new Dictionary<NodeRuntime, Vector2>();
-            float maxX = 0f, maxY = 0f;
-            foreach (var n in b.Nodes)
-            {
-                var p = new Vector2(n.Data.x + Margin, n.Data.y + Margin);
-                pos[n] = p;
-                maxX = Mathf.Max(maxX, p.x + NodeW);
-                maxY = Mathf.Max(maxY, p.y + NodeH(n));
-            }
-            SetCanvasSize(maxX + Margin, maxY + Margin);
-
-            // Connexions
-            foreach (var n in b.Nodes)
-                for (int i = 0; i < n.Sources.Length; i++)
-                {
-                    var s = n.Sources[i];
-                    if (s == null) continue;
-                    var a = pos[s] + new Vector2(NodeW, 15f);
-                    var c = pos[n] + new Vector2(0f, HeaderH + PortH * i + 8f);
-                    var line = AddLine(a, c);
-                    var src = s;
-                    var col = CategoryColor(s.Def.Category);
-                    updaters.Add(() =>
-                    {
-                        float v = Mathf.Abs(src.Def.IsAction ? src.RawActivation : src.Output);
-                        SetLine(line, v > 0.001f ? col : Off, 1.5f + Mathf.Clamp01(v) * 3f);
-                    });
-                }
-
-            // Nœuds
-            foreach (var n in b.Nodes) BuildNode(n, pos[n]);
-        }
-
-        void BuildNode(NodeRuntime n, Vector2 p)
-        {
-            var box = Box(p.x, p.y, NodeW, NodeH(n));
-            var cat = CategoryColor(n.Def.Category);
-            var head = new VisualElement();
-            head.style.flexDirection = FlexDirection.Row;
-            head.style.justifyContent = Justify.SpaceBetween;
-            var title = HudView.Text(string.IsNullOrEmpty(n.Data.label) ? n.Def.Label : n.Data.label, 12, true);
-            title.style.overflow = Overflow.Hidden;
-            title.style.maxWidth = NodeW - 50;
-            head.Add(title);
-            var outVal = HudView.Text("", 12, true, cat);
-            head.Add(outVal);
-            box.Add(head);
-            string sub = n.Def.Label + (n.Def.Type == "sense" ? " · " + n.Data.signal : n.Def.IsAction ? " · canal " + n.Def.Channel : "");
-            var subLabel = HudView.Text(sub, 10, false, cat);
-            subLabel.style.overflow = Overflow.Hidden;
-            box.Add(subLabel);
-
-            var inputs = new Label[n.Def.Inputs.Length];
-            for (int i = 0; i < inputs.Length; i++)
-            {
-                inputs[i] = HudView.Text("", 11, false, HudView.DimText);
-                inputs[i].style.height = PortH;
-                box.Add(inputs[i]);
-            }
-            Label status = null;
-            if (n.Def.IsAction)
-            {
-                status = HudView.Text("", 11, true);
-                box.Add(status);
-            }
-
-            updaters.Add(() =>
-            {
-                bool active = n.IsActive && n.Behavior.Enabled;
-                SetBorder(box, active ? cat : Off);
-                box.style.backgroundColor = active ? new Color(cat.r * 0.25f, cat.g * 0.25f, cat.b * 0.25f, 0.98f) : NodeBg;
-                outVal.text = F(n.Def.IsAction ? n.RawActivation : n.Output);
-                for (int i = 0; i < inputs.Length; i++)
-                {
-                    string name = n.Def.Inputs[i];
-                    bool linked = n.Sources[i] != null;
-                    var blk = n.InputBlock[i];
-                    inputs[i].text = (linked ? "● " : "○ ") + name + " = " + F(n.InputValues[i]) +
-                                     (blk != BlockState.None ? "  (" + (blk == BlockState.Suppressed ? "supprimée" : "inhibée") + ")" :
-                                      Mathf.Abs(n.InputMult[i] - 1f) > 0.01f ? "  (modulée x" + F(n.InputMult[i]) + ")" : "");
-                    inputs[i].style.color = blk != BlockState.None || Mathf.Abs(n.InputMult[i] - 1f) > 0.01f ? Warn
-                        : linked ? HudView.TextColor : HudView.DimText;
-                }
-                if (status != null)
-                {
-                    var blk = n.Behavior.Blocked != BlockState.None ? n.Behavior.Blocked : n.OutputBlock;
-                    float contrib = 0f;
-                    foreach (var pr in sim.Brain.Proposals) if (pr.Node == n) contrib = pr.Contribution;
-                    if (n.RawActivation <= 0.001f) { status.text = "au repos"; status.style.color = HudView.DimText; }
-                    else if (blk != BlockState.None) { status.text = "action " + BlockText(blk); status.style.color = Warn; }
-                    else if (contrib > 0.01f) { status.text = "transmise · part " + Mathf.RoundToInt(contrib * 100f) + " %"; status.style.color = cat; }
-                    else { status.text = "émise, non retenue"; status.style.color = HudView.DimText; }
-                }
-            });
-        }
-
         // ---------- Vue cerveau ----------
 
         void BuildBrain()
         {
-            hint.text = "Gauche : comportements (en parallèle). Milieu : liens directs entre comportements, allumés quand ils agissent. " +
-                        "Droite : canaux moteurs, actions reçues et commande finale envoyée au corps. Clique sur un onglet pour voir l'intérieur d'un comportement.";
+            hint.text = "Gauche : comportements (en parallèle). Milieu : liens directs entre comportements, allumés quand ils agissent ; " +
+                        "clique sur un lien pour le modifier. Droite : canaux moteurs et commande finale. " +
+                        "Clique sur un comportement pour ouvrir son graphe.";
             var brain = sim.Brain;
             const float bx = 20f, bw = 230f, bh = 74f, by0 = 20f, bgap = 92f;
             const float lx = 300f, lw = 210f, lh = 26f, lgap = 32f;
@@ -357,17 +373,24 @@ namespace Creature.UI
                 var chip = Box(p.x, p.y, lw, lh);
                 chip.style.flexDirection = FlexDirection.Row;
                 chip.style.alignItems = Align.Center;
-                string verb = l.Data.type == "suppress" ? "supprime" : l.Data.type == "modulate" ? "module" : "inhibe";
-                string what = string.IsNullOrEmpty(l.Data.targetNode) ? "" : " (" + l.Data.targetNode + (string.IsNullOrEmpty(l.Data.targetPort) ? "" : "." + l.Data.targetPort) + ")";
-                var lab = HudView.Text((l.Source != null ? l.Source.Name : l.Data.source) + " " + verb + " " +
-                                       (l.Target != null ? l.Target.Name : l.Data.target) + what, 10);
+                var lab = HudView.Text(LinkSentence(l.Data), 10);
                 lab.style.whiteSpace = WhiteSpace.Normal;
+                lab.pickingMode = PickingMode.Ignore;
                 chip.Add(lab);
-                chip.tooltip = l.Error ?? $"seuil {F(l.Data.threshold)} · maintien {F(l.Data.hold)} s · gain {F(l.Data.gain)}";
+                chip.tooltip = l.Error ?? "Cliquer pour modifier ce lien";
+                var link = l;
+                chip.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    e.StopPropagation();
+                    selectedLink = link.Data;
+                    Show("");
+                    BuildInspector();
+                });
                 updaters.Add(() =>
                 {
-                    SetBorder(chip, l.Error != null ? Color.red : l.Active ? Warn : Off);
-                    lab.style.color = l.Active ? HudView.TextColor : HudView.DimText;
+                    SetBorder(chip, link.Data == selectedLink ? Selected : link.Error != null ? Color.red : link.Active ? Warn : Off);
+                    lab.style.color = link.Active || link.Data == selectedLink ? HudView.TextColor : HudView.DimText;
                 });
             }
 
@@ -418,9 +441,18 @@ namespace Creature.UI
                 var name = HudView.Text(b.Name, 13, true);
                 var state = HudView.Text("", 11, false, HudView.DimText);
                 var acts = HudView.Text("", 10, false, HudView.DimText);
+                name.pickingMode = state.pickingMode = acts.pickingMode = PickingMode.Ignore;
                 box.Add(name); box.Add(state); box.Add(acts);
                 var beh = b;
-                box.RegisterCallback<ClickEvent>(e => { current = beh.Instance; Rebuild(); });
+                box.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    e.StopPropagation();
+                    current = beh.Instance;
+                    selectedLink = null;
+                    Show("");
+                    Rebuild();
+                });
                 box.tooltip = "Cliquer pour ouvrir le graphe de ce comportement";
                 updaters.Add(() =>
                 {
@@ -460,6 +492,16 @@ namespace Creature.UI
             });
 
             SetCanvasSize(cx + cw + 20f, Mathf.Max(cy, by0 + brain.Behaviors.Count * bgap, by0 + brain.Links.Count * lgap) + 20f);
+        }
+
+        /// <summary>Phrase lisible décrivant un lien : "Fuir supprime Errer (move.angle)".</summary>
+        string LinkSentence(LinkData d)
+        {
+            var s = sim.Brain.Find(d.source);
+            var t = sim.Brain.Find(d.target);
+            string verb = d.type == "suppress" ? "supprime" : d.type == "modulate" ? "module" : "inhibe";
+            string what = string.IsNullOrEmpty(d.targetNode) ? "" : " (" + d.targetNode + (string.IsNullOrEmpty(d.targetPort) ? "" : "." + d.targetPort) + ")";
+            return (s != null ? s.Name : d.source) + " " + verb + " " + (t != null ? t.Name : d.target) + what;
         }
 
         static string CommandText(string channel, ChannelCommand c)

@@ -40,6 +40,19 @@ namespace Creature.Simulation
 
         static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle" };
 
+        /// <summary>Tous les signaux que les capteurs écrivent (pour les listes de l'éditeur).</summary>
+        public static System.Collections.Generic.List<string> SignalNames()
+        {
+            var l = new System.Collections.Generic.List<string>();
+            for (int k = 0; k < 3; k++)
+                foreach (var f in new[] { "vue", "angle", "distance", "proximite" }) l.Add("vision." + KindKey[k] + "." + f);
+            l.Add("obstacle.gauche"); l.Add("obstacle.centre"); l.Add("obstacle.droite");
+            for (int k = 0; k < 4; k++) l.Add("toucher." + KindKey[k]);
+            l.Add("interne.faim"); l.Add("interne.douleur");
+            l.Add("corps.vitesse"); l.Add("corps.rotation"); l.Add("corps.pied.gauche"); l.Add("corps.pied.droit");
+            return l;
+        }
+
         public void Sense(SignalBoard board, CreatureBody body, World world, InternalState inner, ILocomotionController loco, float dt)
         {
             var t = body.transform;

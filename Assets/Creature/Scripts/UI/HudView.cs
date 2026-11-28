@@ -21,7 +21,7 @@ namespace Creature.UI
         Button playButton, bubbleButton, brainButton;
         readonly List<Button> speedButtons = new List<Button>();
         readonly List<Button> presetButtons = new List<Button>();
-        VisualElement channelList, linkList, signalList;
+        VisualElement channelList, linkList, signalList, presetRow;
         BehaviorPanel behaviorPanel;
         BubbleView bubble;
         GraphView graphView;
@@ -62,7 +62,7 @@ namespace Creature.UI
             BuildLeftPanel();
             BuildRightPanel();
             BuildBottom();
-            graphView = new GraphView(sim, root);
+            graphView = new GraphView(sim, root) { PresetsChanged = RebuildPresetButtons };
 
             sim.BrainChanged += RebuildBrainViews;
             RebuildBrainViews();
@@ -158,6 +158,19 @@ namespace Creature.UI
             bar.Add(timeLabel);
             bar.Add(Spacer(10));
             bar.Add(Text("Architecture :", 13, true));
+            presetRow = new VisualElement();
+            presetRow.style.flexDirection = FlexDirection.Row;
+            presetRow.style.flexWrap = Wrap.Wrap;
+            bar.Add(presetRow);
+            RebuildPresetButtons();
+            root.Add(bar);
+        }
+
+        /// <summary>Boutons des préréglages (fournis + compositions enregistrées par le joueur).</summary>
+        public void RebuildPresetButtons()
+        {
+            presetRow.Clear();
+            presetButtons.Clear();
             foreach (var p in sim.Library.Presets)
             {
                 string id = p.id;
@@ -165,9 +178,62 @@ namespace Creature.UI
                 b.tooltip = p.description;
                 b.userData = id;
                 presetButtons.Add(b);
-                bar.Add(b);
+                presetRow.Add(b);
             }
-            root.Add(bar);
+        }
+
+        // ---------- Saisie de texte ----------
+
+        static VisualElement typingField;
+        /// <summary>Vrai quand un champ texte a le focus : les raccourcis clavier sont alors ignorés.</summary>
+        public static bool IsTyping => typingField != null && typingField.panel != null;
+        /// <summary>Vrai quand la souris survole l'éditeur : la molette fait défiler au lieu de zoomer.</summary>
+        public static bool PointerOverWindow;
+
+        /// <summary>Champ texte validé à la sortie ou sur Entrée.</summary>
+        public static TextField Field(string value, System.Action<string> onCommit, float width = -1f)
+        {
+            var f = new TextField { value = value ?? "", isDelayed = true };
+            f.style.fontSize = 12;
+            f.style.marginLeft = f.style.marginRight = 1;
+            f.style.marginTop = f.style.marginBottom = 1;
+            if (width > 0f) f.style.width = width;
+            else f.style.flexGrow = 1;
+            f.RegisterCallback<FocusInEvent>(e => typingField = f);
+            f.RegisterCallback<FocusOutEvent>(e => { if (typingField == f) typingField = null; });
+            f.RegisterValueChangedCallback(e => onCommit(e.newValue));
+            return f;
+        }
+
+        /// <summary>Champ numérique (texte analysé ; virgule ou point acceptés).</summary>
+        public static TextField NumberField(float value, System.Action<float> onCommit, float width = 64f)
+        {
+            TextField f = null;
+            f = Field(Num(value), s =>
+            {
+                if (TryNum(s, out float v)) onCommit(v);
+                else f.SetValueWithoutNotify(Num(value));
+            }, width);
+            return f;
+        }
+
+        public static string Num(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+        public static bool TryNum(string s, out float v) =>
+            float.TryParse((s ?? "").Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out v);
+
+        /// <summary>Liste déroulante (texte affiché, valeur interne).</summary>
+        public static DropdownField Dropdown(List<string> labels, int index, System.Action<int> onChange, float width = -1f)
+        {
+            var d = new DropdownField(labels, Mathf.Clamp(index, 0, Mathf.Max(0, labels.Count - 1)));
+            d.style.fontSize = 12;
+            d.style.marginLeft = d.style.marginRight = 1;
+            d.style.marginTop = d.style.marginBottom = 1;
+            if (width > 0f) d.style.width = width;
+            else d.style.flexGrow = 1;
+            d.RegisterValueChangedCallback(e => onChange(labels.IndexOf(e.newValue)));
+            return d;
         }
 
         static VisualElement Spacer(float w)

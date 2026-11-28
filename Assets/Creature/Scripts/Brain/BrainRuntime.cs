@@ -311,15 +311,16 @@ namespace Creature.Brain
                 {
                     if (r == null) continue;
                     if (string.IsNullOrEmpty(r.instance)) r.instance = r.behavior;
-                    if (old.TryGetValue(r.instance, out var existing) && existing.Ref == r)
+                    var data = Library(r.behavior);
+                    if (data == null) { Errors.Add($"comportement introuvable : {r.behavior}"); continue; }
+                    // Même instance et même définition : on garde son état interne.
+                    if (old.TryGetValue(r.instance, out var existing) && existing.Ref == r && existing.Data == data)
                     {
                         existing.Build();
                         Behaviors.Add(existing);
                         Errors.AddRange(existing.Errors);
                         continue;
                     }
-                    var data = Library(r.behavior);
-                    if (data == null) { Errors.Add($"comportement introuvable : {r.behavior}"); continue; }
                     var b = new BehaviorRuntime(data, r);
                     Behaviors.Add(b);
                     Errors.AddRange(b.Errors);
