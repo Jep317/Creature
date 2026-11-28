@@ -18,12 +18,13 @@ namespace Creature.UI
         VisualElement root;
 
         Label timeLabel, dominantLabel, eventLabel;
-        Button playButton, bubbleButton;
+        Button playButton, bubbleButton, brainButton;
         readonly List<Button> speedButtons = new List<Button>();
         readonly List<Button> presetButtons = new List<Button>();
         VisualElement channelList, linkList, signalList;
         BehaviorPanel behaviorPanel;
         BubbleView bubble;
+        GraphView graphView;
         readonly Dictionary<string, Button> channelButtons = new Dictionary<string, Button>();
         readonly List<(LinkRuntime link, Label label)> linkLabels = new List<(LinkRuntime, Label)>();
         readonly Dictionary<string, (Label label, VisualElement bar)> signalRows = new Dictionary<string, (Label, VisualElement)>();
@@ -61,6 +62,7 @@ namespace Creature.UI
             BuildLeftPanel();
             BuildRightPanel();
             BuildBottom();
+            graphView = new GraphView(sim, root);
 
             sim.BrainChanged += RebuildBrainViews;
             RebuildBrainViews();
@@ -148,6 +150,8 @@ namespace Creature.UI
             bar.Add(Btn("Nouvelle arène", () => sim.NewSeed()));
             bubbleButton = Btn("Bulle", () => bubble.Visible = !bubble.Visible);
             bar.Add(bubbleButton);
+            brainButton = Btn("Vue cerveau", () => graphView.Toggle());
+            bar.Add(brainButton);
             bar.Add(Spacer(14));
             timeLabel = Text("", 13, false, DimText);
             timeLabel.style.width = 170;
@@ -178,7 +182,7 @@ namespace Creature.UI
             var p = Panel();
             p.style.position = Position.Absolute;
             p.style.left = 8; p.style.top = 64; p.style.width = 340;
-            behaviorPanel = new BehaviorPanel(sim, p, root) { OpenEditor = OpenEditor };
+            behaviorPanel = new BehaviorPanel(sim, p, root) { OpenEditor = b => graphView.Open(b.Instance) };
             p.Add(Section("Fusion des actions, par canal (cliquer pour changer)"));
             channelList = new VisualElement();
             p.Add(channelList);
@@ -215,6 +219,7 @@ namespace Creature.UI
         {
             if (behaviorPanel == null) return;
             behaviorPanel.Rebuild();
+            if (graphView != null && graphView.IsOpen) graphView.Rebuild();
 
             channelList.Clear();
             channelButtons.Clear();
@@ -271,6 +276,8 @@ namespace Creature.UI
             timeLabel.text = $"t = {sim.SimTime:0.0} s   graine {sim.Seed}";
 
             behaviorPanel.Update();
+            graphView.Update();
+            brainButton.style.backgroundColor = graphView.IsOpen ? Accent : new Color(0.20f, 0.22f, 0.27f);
             bubbleButton.style.backgroundColor = bubble.Visible ? Accent : new Color(0.20f, 0.22f, 0.27f);
 
             foreach (var kv in channelButtons)
@@ -304,9 +311,6 @@ namespace Creature.UI
         {
             if (bubble != null) bubble.Update(Camera.main);
         }
-
-        /// <summary>Ouverture de l'éditeur graphique (branchée à l'étape 3).</summary>
-        public System.Action<BehaviorRuntime> OpenEditor;
 
         void UpdateSignals()
         {
