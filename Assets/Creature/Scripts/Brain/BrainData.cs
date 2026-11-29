@@ -195,5 +195,18 @@ namespace Creature.Brain
         public GroupData[] groups = new GroupData[0];
         public StateData[] states = new StateData[0];
         public ResolverData[] resolvers = new ResolverData[0];
+        public MotorSettings motor = new MotorSettings();
+    }
+
+    /// <summary>
+    /// Réglages du système moteur enregistrés avec la composition (un reset rejoue la même expérience).
+    /// L'évitement moteur est une correction locale de la direction demandée par le cerveau, pas une navigation :
+    /// le coupe pour laisser le cerveau gérer seul les obstacles (expérience Brooks d'origine, avec Éviter).
+    /// </summary>
+    [Serializable]
+    public class MotorSettings
+    {
+        public bool localAvoidance = true;
+        public float avoidanceStrength = 1f;   // 0..2 : portée de la correction (1 = 2 m)
     }
 }

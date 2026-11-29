@@ -179,6 +179,8 @@ namespace Creature.Simulation
             l.Add("lieu.familiarite"); l.Add("lieu.inexplore.angle"); l.Add("lieu.inexplore.nouveaute");
             l.Add("interne.faim"); l.Add("interne.douleur"); l.Add("interne.fatigue"); l.Add("interne.soif");
             l.Add("corps.vitesse"); l.Add("corps.rotation"); l.Add("corps.pied.gauche"); l.Add("corps.pied.droit");
+            // Compte rendu du système moteur (écrit par MotorLayer.Report)
+            l.Add("moteur.progression"); l.Add("moteur.ecart"); l.Add("moteur.gene"); l.Add("moteur.bloque");
             return l;
         }
 

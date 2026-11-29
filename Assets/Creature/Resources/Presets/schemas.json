@@ -1,17 +1,11 @@
 {
   "id": "schemas",
   "name": "Schémas moteurs",
-  "description": "Tous les comportements agissent en même temps ; leurs déplacements s'additionnent selon leur activation. La peur réduit l'envie de chercher (modulation).",
+  "description": "Tous les comportements agissent en même temps ; leurs déplacements s'additionnent selon leur activation. La peur réduit l'envie de chercher (modulation). Les obstacles sont contournés par le système moteur.",
   "behaviors": [
     {
       "behavior": "errer",
       "instance": "errer",
-      "gain": 1.0,
-      "enabled": true
-    },
-    {
-      "behavior": "eviter",
-      "instance": "eviter",
       "gain": 1.0,
       "enabled": true
     },
@@ -72,7 +66,6 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "eviter",
         "fuir"
       ]
     },

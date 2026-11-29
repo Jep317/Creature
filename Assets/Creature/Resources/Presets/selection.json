@@ -1,17 +1,11 @@
 {
   "id": "selection",
   "name": "Sélection d'action",
-  "description": "Sur chaque canal, l'action la plus activée l'emporte. Fuir inhibe Chercher.",
+  "description": "Sur chaque canal, l'action la plus activée l'emporte. Fuir inhibe Chercher. Les obstacles sont contournés par le système moteur.",
   "behaviors": [
     {
       "behavior": "errer",
       "instance": "errer",
-      "gain": 1.0,
-      "enabled": true
-    },
-    {
-      "behavior": "eviter",
-      "instance": "eviter",
       "gain": 1.0,
       "enabled": true
     },
@@ -72,7 +66,6 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "eviter",
         "fuir"
       ]
     },

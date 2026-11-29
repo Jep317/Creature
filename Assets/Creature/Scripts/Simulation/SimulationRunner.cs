@@ -76,6 +76,15 @@ namespace Creature.Simulation
             if (GetComponent<UI.HudView>() == null) gameObject.AddComponent<UI.HudView>();
         }
 
+        MotorArrows arrows;
+
+        void LateUpdate()
+        {
+            if (Body == null) return;
+            if (arrows == null) arrows = new MotorArrows(transform);
+            arrows.Show(Body.transform.position, Motor.IntentWorld, Motor.SteeredWorld);
+        }
+
         void OnApplicationQuit() => SaveCurrentBrain(false);
 
         void OnDestroy()
@@ -315,7 +324,9 @@ namespace Creature.Simulation
         public void Step()
         {
             Senses.Sense(Board, Body, World, Inner, Locomotion, Dt);
+            Motor.Report(Board, Body, Dt);   // compte rendu du déplacement précédent (signaux moteur.*)
             Brain.Step(Board, Dt, SimTime);
+            Motor.Settings = BrainData.motor;
             Motor.Apply(Brain.Commands, Body, Locomotion, Inner, Dt);
             Body.ClearContacts();
             World.Step(Dt);

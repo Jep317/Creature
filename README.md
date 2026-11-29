@@ -56,11 +56,32 @@ corps) et « Prolonger » (reste allumé quelques secondes après son entrée).
 - `Scripts/Brain` : noyau C# pur, sans Unity. Graphe de nœuds (perception, condition, logique,
   action), comportements en parallèle, liens entre comportements, fusion locale par canal.
 - `Resources/Behaviors/*.json` : les comportements préconstruits, en données.
-- `Resources/Presets/*.json` : trois architectures de départ (subsomption, schémas moteurs,
-  sélection d'action), modifiables.
+- `Resources/Presets/*.json` : architectures de départ (subsomption, subsomption classique avec
+  Éviter, schémas moteurs, sélection d'action), modifiables.
 - `Scripts/Simulation` : monde, corps, capteurs, couche motrice, locomotion bipède simplifiée
   (interchangeable), boucle de simulation déterministe.
 - `Scripts/UI` : interface provisoire.
+
+### Le cerveau décide, le moteur exécute
+
+```
+Capteurs ──► CERVEAU (comportements, liens, sélecteurs, combinateurs)
+   ▲              │ intention : direction + vitesse (canal Déplacement)
+   │              ▼
+   │        MOTEUR : pilote local (LocalSteering) : évitement immédiat, sans carte ni itinéraire
+   │              ▼
+   │        LOCOMOTION ──► CORPS / physique
+   └── compte rendu : moteur.progression, moteur.ecart, moteur.gene, moteur.bloque
+```
+
+- Le pilote local compare 11 directions sur ±90° autour de l'intention et garde la plus proche
+  qui reste libre (seule mémoire : le côté de contournement, < 1 s). Il ne change jamais le but.
+- L'évitement moteur se coupe dans le panneau de gauche (« Système moteur ») ; le réglage est
+  enregistré avec le cerveau (`motor.localAvoidance`). Une composition qui contient Éviter les
+  obstacles est migrée avec l'évitement moteur coupé : elle fonctionne comme avant.
+- Les signaux `moteur.*` sont de simples mesures : aucune réaction n'est pré-câblée, c'est aux
+  comportements de décider (persévérer, changer de direction, abandonner).
+- Flèches au sol : blanche = intention du cerveau, orange = direction réalisée par le moteur.
 
 ## Éditeur graphique (P0b)
 

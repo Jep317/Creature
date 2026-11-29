@@ -7,7 +7,7 @@ namespace Creature.Brain
 {
     public static class BrainMigration
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 3;
 
         /// <summary>
         /// Version 1 -> 2 :
@@ -19,6 +19,7 @@ namespace Creature.Brain
         public static bool Upgrade(BrainData brain, Func<string, BehaviorData> library)
         {
             if (brain == null || brain.version >= CurrentVersion) return false;
+            if (brain.version >= 2) { UpgradeMotor(brain, library); return true; }
             var byInstance = new Dictionary<string, BehaviorData>();
             if (brain.behaviors != null)
                 foreach (var r in brain.behaviors)
@@ -39,8 +40,31 @@ namespace Creature.Brain
                 }
 
             foreach (var kv in byInstance) AddMotorLinks(brain, kv.Key, kv.Value);
-            brain.version = CurrentVersion;
+            UpgradeMotor(brain, library);
             return true;
+        }
+
+        /// <summary>
+        /// Version 2 -> 3 : évitement des obstacles dans le système moteur. Une composition qui contient déjà
+        /// Éviter les obstacles le garde coupé (elle fonctionne comme avant) ; les autres l'ont activé.
+        /// </summary>
+        static void UpgradeMotor(BrainData brain, Func<string, BehaviorData> library)
+        {
+            bool hasAvoid = false;
+            if (brain.behaviors != null)
+                foreach (var r in brain.behaviors)
+                {
+                    // Éviter ou une de ses variantes
+                    string id = r?.behavior;
+                    for (int guard = 0; id != null && guard < 8; guard++)
+                    {
+                        if (id == "eviter") { hasAvoid = true; break; }
+                        id = library?.Invoke(id)?.basedOn;
+                    }
+                }
+            if (brain.motor == null) brain.motor = new MotorSettings();
+            brain.motor.localAvoidance = !hasAvoid;
+            brain.version = CurrentVersion;
         }
 
         /// <summary>Ajoute un câble vers la couche motrice pour chaque action du comportement qui n'en a pas.</summary>

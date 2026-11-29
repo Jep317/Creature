@@ -107,7 +107,7 @@ namespace Creature.Simulation
 
         void SortPresets() => Presets.Sort((a, b) => string.CompareOrdinal(Order(a.id), Order(b.id)));
 
-        string Order(string id) => id == "subsomption" ? "0" : id == "schemas" ? "1" : id == "selection" ? "2" : (userPresets.Contains(id) ? "8" : "7") + id;
+        string Order(string id) => id == "subsomption" ? "0" : id == "subsomption-classique" ? "0b" : id == "schemas" ? "1" : id == "selection" ? "2" : (userPresets.Contains(id) ? "8" : "7") + id;
 
         /// <summary>Ajoute (ou remplace) un comportement dans la bibliothèque en mémoire.</summary>
         public void Register(BehaviorData b)

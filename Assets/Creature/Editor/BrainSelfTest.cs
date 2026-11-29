@@ -31,6 +31,7 @@ namespace Creature.EditorTools
             Try("Reset : déclenché une fois par franchissement du seuil", ResetOnRisingEdge);
             Try("Couche motrice : une action non câblée n'agit pas", MotorWiring);
             Try("Migration : ancien format, même fonctionnement", Migration);
+            Try("Migration : évitement moteur coupé si la composition contient Éviter", MotorMigration);
             Try("Compatibilité des connecteurs", Compatibility);
             Try("Enregistrement puis rechargement identiques", RoundTrip);
             Try("Préréglages fournis : aucun câble en erreur", Presets);
@@ -228,6 +229,32 @@ namespace Creature.EditorTools
             b.Build();
             Steps(b, 2);
             Check(b.Commands["move"].Active, "action câblée non transmise");
+        }
+
+        static void MotorMigration()
+        {
+            var e = Emitter("a", 0f, 1f);
+            var ev = Emitter("eviter", 0f, 1f);
+            var vari = Emitter("eviter-variante", 0f, 1f);
+            vari.basedOn = "eviter";
+            System.Func<string, BehaviorData> lib = id => id == "a" ? e : id == "eviter" ? ev : id == "eviter-variante" ? vari : null;
+            BrainData Old(params string[] ids)
+            {
+                var refs = new BehaviorRef[ids.Length];
+                for (int i = 0; i < ids.Length; i++) refs[i] = new BehaviorRef { behavior = ids[i], instance = ids[i] };
+                return new BrainData { id = "old", version = 2, behaviors = refs };
+            }
+            var without = Old("a");
+            new BrainRuntime(without, lib, 1);
+            Check(without.version == BrainMigration.CurrentVersion && without.motor.localAvoidance, "sans Éviter : évitement moteur actif");
+            var withAvoid = Old("a", "eviter");
+            new BrainRuntime(withAvoid, lib, 1);
+            Check(!withAvoid.motor.localAvoidance, "avec Éviter : évitement moteur coupé");
+            var variant = Old("eviter-variante");
+            new BrainRuntime(variant, lib, 1);
+            Check(!variant.motor.localAvoidance, "avec une variante d'Éviter : coupé");
+            var back = UnityEngine.JsonUtility.FromJson<BrainData>(UnityEngine.JsonUtility.ToJson(withAvoid));
+            Check(back.motor != null && !back.motor.localAvoidance, "réglage moteur enregistré");
         }
 
         static void Migration()

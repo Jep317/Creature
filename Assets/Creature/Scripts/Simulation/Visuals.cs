@@ -67,3 +67,64 @@ namespace Creature.Simulation
         }
     }
 }
+
+namespace Creature.Simulation
+{
+    /// <summary>
+    /// Deux flèches au sol : l'intention du cerveau (blanc) et la direction réalisée par le moteur (orange).
+    /// Quand elles divergent, c'est le pilote local qui contourne un obstacle.
+    /// </summary>
+    public sealed class MotorArrows
+    {
+        readonly LineRenderer intent, steered;
+        const float Length = 1.4f;
+
+        public MotorArrows(Transform parent)
+        {
+            intent = Make(parent, "Flèche intention", new Color(1f, 1f, 1f, 0.85f), 0.06f);
+            steered = Make(parent, "Flèche moteur", new Color(1f, 0.6f, 0.15f, 0.95f), 0.09f);
+        }
+
+        static LineRenderer Make(Transform parent, string name, Color c, float width)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var lr = go.AddComponent<LineRenderer>();
+            lr.positionCount = 5;
+            lr.useWorldSpace = true;
+            lr.widthMultiplier = width;
+            lr.numCapVertices = 2;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            var sh = Shader.Find("Sprites/Default");
+            lr.sharedMaterial = sh != null ? new Material(sh) : Visuals.Mat(c);
+            lr.startColor = lr.endColor = c;
+            lr.enabled = false;
+            return lr;
+        }
+
+        public void Show(Vector3 origin, Vector3 intentDir, Vector3 steeredDir)
+        {
+            Set(intent, origin, intentDir, 0.06f);
+            Set(steered, origin, steeredDir, 0.09f);
+        }
+
+        static void Set(LineRenderer lr, Vector3 origin, Vector3 v, float y)
+        {
+            float m = v.magnitude;
+            if (m < 0.02f) { lr.enabled = false; return; }
+            lr.enabled = true;
+            var d = v / m;
+            var o = new Vector3(origin.x, y, origin.z) + d * 0.5f;
+            var tip = o + d * (Length * Mathf.Clamp01(m) + 0.2f);
+            var side = new Vector3(d.z, 0f, -d.x) * 0.15f;
+            var back = tip - d * 0.25f;
+            // corps de la flèche, puis le triangle de la pointe
+            lr.SetPosition(0, o);
+            lr.SetPosition(1, tip);
+            lr.SetPosition(2, back + side);
+            lr.SetPosition(3, back - side);
+            lr.SetPosition(4, tip);
+        }
+    }
+}

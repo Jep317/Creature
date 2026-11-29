@@ -29,6 +29,7 @@ namespace Creature.UI
         LevelPanel levelPanel;
         Button modeButton, newMapButton;
         readonly Dictionary<string, Button> channelButtons = new Dictionary<string, Button>();
+        Button avoidButton;
         readonly List<(LinkRuntime link, Label label)> linkLabels = new List<(LinkRuntime, Label)>();
         readonly Dictionary<string, (Label label, VisualElement bar)> signalRows = new Dictionary<string, (Label, VisualElement)>();
 
@@ -262,6 +263,9 @@ namespace Creature.UI
             p.Add(Section("Fusion des actions, par canal (cliquer pour changer)"));
             channelList = new VisualElement();
             p.Add(channelList);
+            p.Add(Section("Système moteur (enregistré avec le cerveau)"));
+            avoidButton = Btn("", ToggleAvoidance);
+            p.Add(avoidButton);
             p.Add(Section("Liens entre comportements"));
             linkList = new VisualElement();
             p.Add(linkList);
@@ -329,6 +333,14 @@ namespace Creature.UI
             if (shown == 0) linkList.Add(Text("aucun lien", 12, false, DimText));
         }
 
+        /// <summary>Évitement immédiat des obstacles par le moteur, ou par le cerveau seul (Éviter les obstacles...).</summary>
+        void ToggleAvoidance()
+        {
+            if (sim.BrainData == null) return;
+            if (sim.BrainData.motor == null) sim.BrainData.motor = new MotorSettings();
+            sim.BrainData.motor.localAvoidance = !sim.BrainData.motor.localAvoidance;
+        }
+
         void CycleRule(string channel)
         {
             var all = Combiners.All;
@@ -371,6 +383,10 @@ namespace Creature.UI
                 brain.Commands.TryGetValue(kv.Key, out var cmd);
                 kv.Value.text = c.Label + (cmd != null && cmd.Active ? "  ●" : "");
             }
+
+            bool avoid = sim.BrainData?.motor == null || sim.BrainData.motor.localAvoidance;
+            avoidButton.text = avoid ? "Évitement des obstacles : par le moteur" : "Évitement des obstacles : coupé (le cerveau seul)";
+            avoidButton.style.backgroundColor = avoid ? Accent : new Color(0.20f, 0.22f, 0.27f);
 
             foreach (var (l, lab) in linkLabels)
             {

@@ -1,17 +1,11 @@
 {
   "id": "subsomption",
   "name": "Subsomption (Brooks)",
-  "description": "Inspiré de Brooks : les comportements les plus urgents inhibent le déplacement des autres (Éviter > Fuir > Se nourrir > Chercher > Errer), et Fuir impose sa direction de fuite à l'entrée Direction d'Errer (suppression). Pas d'arbitre : le câblage décide.",
+  "description": "Inspiré de Brooks : les comportements les plus urgents inhibent le déplacement des autres (Fuir > Se nourrir > Chercher > Errer), et Fuir impose sa direction de fuite à l'entrée Direction d'Errer (suppression). Les obstacles sont contournés par le système moteur : le cerveau ne gère que les décisions. Pas d'arbitre : le câblage décide.",
   "behaviors": [
     {
       "behavior": "errer",
       "instance": "errer",
-      "gain": 1.0,
-      "enabled": true
-    },
-    {
-      "behavior": "eviter",
-      "instance": "eviter",
       "gain": 1.0,
       "enabled": true
     },
@@ -35,54 +29,6 @@
     }
   ],
   "links": [
-    {
-      "id": "eviter>fuir",
-      "type": "inhibit",
-      "source": "eviter",
-      "sourceNode": "move",
-      "target": "fuir",
-      "targetNode": "move",
-      "targetPort": "",
-      "threshold": 0.15,
-      "hold": 0.3,
-      "gain": 1.0
-    },
-    {
-      "id": "eviter>senourrir",
-      "type": "inhibit",
-      "source": "eviter",
-      "sourceNode": "move",
-      "target": "senourrir",
-      "targetNode": "stop",
-      "targetPort": "",
-      "threshold": 0.15,
-      "hold": 0.3,
-      "gain": 1.0
-    },
-    {
-      "id": "eviter>chercher",
-      "type": "inhibit",
-      "source": "eviter",
-      "sourceNode": "move",
-      "target": "chercher",
-      "targetNode": "move",
-      "targetPort": "",
-      "threshold": 0.15,
-      "hold": 0.3,
-      "gain": 1.0
-    },
-    {
-      "id": "eviter>errer",
-      "type": "inhibit",
-      "source": "eviter",
-      "sourceNode": "move",
-      "target": "errer",
-      "targetNode": "move",
-      "targetPort": "",
-      "threshold": 0.15,
-      "hold": 0.3,
-      "gain": 1.0
-    },
     {
       "id": "fuir>senourrir",
       "type": "inhibit",
@@ -180,7 +126,6 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "eviter",
         "fuir"
       ]
     },
