@@ -36,7 +36,7 @@ namespace Creature.Brain
                     if (l == null || l.type != "suppress" || string.IsNullOrEmpty(l.targetNode) || !string.IsNullOrEmpty(l.targetPort)) continue;
                     if (!byInstance.TryGetValue(l.target ?? "", out var tb)) continue;
                     var n = GraphEditing.FindNode(tb, l.targetNode);
-                    if (n != null && n.type != "port_in") l.type = "inhibit";
+                    if (n != null && n.type != "port_in" && n.type != "sense") l.type = "inhibit";   // une lecture de capteur se supprime vraiment
                 }
 
             foreach (var kv in byInstance) AddMotorLinks(brain, kv.Key, kv.Value);
