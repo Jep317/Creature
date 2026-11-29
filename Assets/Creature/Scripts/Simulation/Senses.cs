@@ -331,13 +331,22 @@ namespace Creature.Simulation
                 var dir = Quaternion.Euler(0f, rel * Mathf.Rad2Deg, 0f) * fwd;
                 var p = pos + dir * ExploreLookahead;
                 if (Mathf.Abs(p.x) > gridHalf - 0.5f || Mathf.Abs(p.z) > gridHalf - 0.5f) continue;
-                float fam = PlaceAt(p.x, p.z);
-                float score = fam + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
+                bool blocked = false;
                 if (Physics.Raycast(origin, dir, out var hit, ExploreLookahead, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 {
                     var hs = hit.collider.GetComponentInParent<Stimulus>();
-                    if (hs != null && hs.Kind == StimulusKind.Obstacle) score += 1f;   // chemin barré par un mur ou un obstacle
+                    if (hs != null && hs.Kind == StimulusKind.Obstacle)
+                    {
+                        // Chemin barré par un mur ou un obstacle : on juge l'endroit atteignable (juste devant
+                        // l'obstacle), pas les cases derrière ou dessous, où la créature n'a jamais pu aller
+                        // (elles resteraient « inconnues » pour toujours et attireraient contre le mur).
+                        blocked = true;
+                        p = pos + dir * Mathf.Max(0f, hit.distance - 0.5f);
+                    }
                 }
+                float fam = PlaceAt(p.x, p.z);
+                float score = fam + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
+                if (blocked) score += 1f;
                 if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = fam; }
             }
             board.Set("lieu.inexplore.angle", bestAngle);
