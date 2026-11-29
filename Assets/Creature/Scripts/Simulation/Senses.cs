@@ -140,6 +140,7 @@ namespace Creature.Simulation
         public float PlaceForgetRate = 0.01f;   // oubli (par seconde)
         public float ExploreLookahead = 3f;     // distance des points comparés pour trouver le lieu le moins connu
         public int ExploreDirections = 12;
+        public float ExploreKeepBonus = 0.05f;  // préférence pour la direction déjà choisie (évite d'hésiter entre deux directions égales)
 
         static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu", "plante", "hostile" };
         static readonly int[] VisionKinds = { 0, 1, 2, 4, 5, 6 };
@@ -149,12 +150,14 @@ namespace Creature.Simulation
         float[] places;
         int gridN;
         float gridHalf;
+        int lastExploreDir = -1;   // direction choisie au pas précédent (fixe dans l'arène)
 
         /// <summary>Oublie tout ce qui a été appris (objets et lieux connus) : appelé au reset de l'expérience.</summary>
         public void Reset()
         {
             familiarity.Clear();
             places = null;
+            lastExploreDir = -1;
         }
 
         /// <summary>Familiarité d'un objet (0 = jamais examiné, 1 = bien connu).</summary>
@@ -324,11 +327,17 @@ namespace Creature.Simulation
         {
             var pos = t.position;
             float bestScore = float.MaxValue, bestAngle = 0f, bestFam = 1f;
+            int bestDir = -1;
             var origin = new Vector3(pos.x, 0.5f, pos.z);
+            // Les directions comparées sont fixes dans l'arène (nord, nord-est...), pas liées au corps :
+            // si elles tournaient avec la créature, chaque petit virage déplacerait les points comparés
+            // et le choix pouvait basculer d'une image à l'autre entre deux directions (tremblement sur place).
+            float yaw = Mathf.Atan2(fwd.x, fwd.z);
             for (int i = 0; i < ExploreDirections; i++)
             {
-                float rel = Angles.Wrap(i * 2f * Mathf.PI / ExploreDirections);
-                var dir = Quaternion.Euler(0f, rel * Mathf.Rad2Deg, 0f) * fwd;
+                float world = i * 2f * Mathf.PI / ExploreDirections;
+                float rel = Angles.Wrap(world - yaw);
+                var dir = new Vector3(Mathf.Sin(world), 0f, Mathf.Cos(world));
                 var p = pos + dir * ExploreLookahead;
                 if (Mathf.Abs(p.x) > gridHalf - 0.5f || Mathf.Abs(p.z) > gridHalf - 0.5f) continue;
                 bool blocked = false;
@@ -347,8 +356,10 @@ namespace Creature.Simulation
                 float fam = PlaceAt(p.x, p.z);
                 float score = fam + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
                 if (blocked) score += 1f;
-                if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = fam; }
+                if (i == lastExploreDir) score -= ExploreKeepBonus;   // garder la direction choisie, sauf si une autre est nettement mieux
+                if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = fam; bestDir = i; }
             }
+            lastExploreDir = bestDir;
             board.Set("lieu.inexplore.angle", bestAngle);
             board.Set("lieu.inexplore.nouveaute", 1f - Mathf.Clamp01(bestFam));
         }
