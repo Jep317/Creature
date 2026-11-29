@@ -77,7 +77,9 @@ namespace Creature.Levels
                     var m = own[i].sharedMaterial;
                     e.BaseColors[i] = m != null && m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : (m != null && m.HasProperty("_Color") ? m.color : Color.white);
                 }
-                e.Cells = CellsOf(g, b, 0.3f);
+                // Emprise au sol : celle du volume physique (un feuillage ou des piques ne débordent pas sur les cases voisines).
+                var col = s.GetComponent<Collider>();
+                e.Cells = CellsOf(g, col != null ? col.bounds : b, 0.05f);
                 entries.Add(e);
             }
             Refresh();
