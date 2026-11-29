@@ -14,7 +14,10 @@ namespace Creature.UI
     {
         readonly SimulationRunner sim;
         readonly VisualElement panel, endBox;
-        readonly Label descLabel, errorLabel, endTitle, endDetail;
+        readonly Label descLabel, errorLabel, endTitle, endDetail, compactLabel;
+        readonly VisualElement body;
+        readonly Button foldButton;
+        bool folded, endHidden;
         readonly VisualElement endButtons;
         DropdownField levelDropdown;
         TextField seedField;
@@ -40,7 +43,15 @@ namespace Creature.UI
             // la liste des libellés change (coches de réussite) : l'indice est lu dans la liste actuelle
             levelDropdown = HudView.Dropdown(new List<string> { "?" }, 0, _ => SelectLevel(levelDropdown.choices.IndexOf(levelDropdown.value)));
             head.Add(levelDropdown);
+            compactLabel = HudView.Text("", 12, false, HudView.DimText);
+            compactLabel.style.marginLeft = 6;
+            head.Add(compactLabel);
+            foldButton = HudView.Btn("—", () => SetFolded(!folded));
+            foldButton.tooltip = "Replier / déplier le panneau du niveau";
+            head.Add(foldButton);
             panel.Add(head);
+            body = new VisualElement();
+            panel.Add(body);
 
             var ctl = Row();
             ctl.Add(HudView.Text("Graine", 12, false, HudView.DimText));
@@ -56,15 +67,15 @@ namespace Creature.UI
             ctl.Add(HudView.Btn("Nouvelle carte", () => sim.NewSeed()));
             overviewButton = HudView.Btn("Vue carte", ToggleOverview);
             ctl.Add(overviewButton);
-            panel.Add(ctl);
+            body.Add(ctl);
 
             descLabel = HudView.Text("", 12, false, HudView.DimText);
             descLabel.style.whiteSpace = WhiteSpace.Normal;
             descLabel.style.marginTop = 4;
-            panel.Add(descLabel);
+            body.Add(descLabel);
             errorLabel = HudView.Text("", 12, false, new Color(1f, 0.6f, 0.4f));
             errorLabel.style.whiteSpace = WhiteSpace.Normal;
-            panel.Add(errorLabel);
+            body.Add(errorLabel);
 
             mapGauge = Gauge("Carte découverte", MapColor);
             energyGauge = Gauge("Énergie", EnergyColor);
@@ -90,12 +101,23 @@ namespace Creature.UI
             endBox.Add(endTitle);
             endBox.Add(endDetail);
             endBox.Add(endButtons);
+            var close = HudView.Btn("Fermer", () => { endHidden = true; endBox.style.display = DisplayStyle.None; });
+            close.style.marginTop = 6;
+            endBox.Add(close);
             root.Add(endBox);
 
             sim.ScenarioChanged += OnScenarioChanged;
         }
 
         public bool LevelMode => sim.Scenario is LevelScenario;
+
+        void SetFolded(bool f)
+        {
+            folded = f;
+            body.style.display = f ? DisplayStyle.None : DisplayStyle.Flex;
+            foldButton.text = f ? "+" : "—";
+            panel.style.width = f ? StyleKeyword.Auto : new StyleLength(470);
+        }
 
         /// <summary>Bascule bac à sable / niveaux. Le cerveau courant est gardé.</summary>
         public void ToggleMode()
@@ -166,6 +188,7 @@ namespace Creature.UI
             errorLabel.style.display = ls.Error != null ? DisplayStyle.Flex : DisplayStyle.None;
 
             SetGauge(mapGauge, ls.Progress, $"{Mathf.FloorToInt(ls.Progress * 1000f) / 10f:0.0} %");
+            compactLabel.text = folded ? $"carte {ls.Progress * 100f:0} % · énergie {sim.Inner.Energy * 100f:0} %" + (ls.HasHealth ? $" · vie {ls.Health:0}" : "") : "";
             SetGauge(energyGauge, sim.Inner.Energy, $"{sim.Inner.Energy * 100f:0} %");
             healthGauge.row.style.display = ls.HasHealth ? DisplayStyle.Flex : DisplayStyle.None;
             if (ls.HasHealth) SetGauge(healthGauge, ls.Level.health.initial > 0f ? ls.Health / ls.Level.health.initial : 0f, $"{ls.Health:0} / {ls.Level.health.initial:0}");
@@ -176,6 +199,7 @@ namespace Creature.UI
         void ShowOutcome(LevelScenario ls)
         {
             shownOutcome = ls.Outcome;
+            endHidden = false;
             endButtons.Clear();
             if (ls.Outcome == LevelOutcome.Running) { endBox.style.display = DisplayStyle.None; return; }
             endBox.style.display = DisplayStyle.Flex;
@@ -238,7 +262,7 @@ namespace Creature.UI
             v.style.width = 80;
             v.style.unityTextAlign = TextAnchor.MiddleRight;
             row.Add(v);
-            panel.Add(row);
+            body.Add(row);
             return (v, bar, row);
         }
 
