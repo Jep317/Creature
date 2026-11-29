@@ -29,6 +29,7 @@ namespace Creature.Levels
         public readonly List<ShapeDef> Obstacles = new List<ShapeDef>();
         public readonly List<PlantDef> Plants = new List<PlantDef>();
         public readonly List<P2> Dangers = new List<P2>();
+        public readonly List<P2> Hostiles = new List<P2>();
         public readonly List<P2> DeadEnds = new List<P2>();   // fond des culs-de-sac (vérification)
         public P2 Spawn;
         public float SpawnYaw;      // degrés (Unity)
@@ -162,6 +163,31 @@ namespace Creature.Levels
             }
             foreach (var pl in m.Plants)
                 if (grid.NearestReachable(pl.Fruit.X, pl.Fruit.Z, 0.7f) > 0.7f) { error = "fruit inaccessible"; return null; }
+
+            // 6. Créatures hostiles : sur du sol atteignable, loin du départ
+            int nh = L.hostiles != null ? L.hostiles.count : 0;
+            for (int i = 0; i < nh; i++)
+            {
+                bool ok = false;
+                for (int pass2 = 0; pass2 < 2 && !ok; pass2++)
+                {
+                    float minD = pass2 == 0 ? L.hostiles.minSpawnDistance : Math.Min(8f, L.hostiles.minSpawnDistance);
+                    for (int k = 0; k < 400 && !ok; k++)
+                    {
+                        int ci = (int)(rng.Next() * grid.N), cj = (int)(rng.Next() * grid.N);
+                        if (!grid.In(ci, cj) || !grid.Reachable[grid.Index(ci, cj)]) continue;
+                        var p = new P2(grid.CX(ci), grid.CZ(cj));
+                        if (P2.Dist(p, m.Spawn) < minD) continue;
+                        bool near = false;
+                        foreach (var q in m.Hostiles) if (P2.Dist(p, q) < L.hostiles.minSpacing) near = true;
+                        foreach (var q in m.Plants) if (P2.Dist(p, q.Pos) < 1.5f) near = true;
+                        if (near) continue;
+                        m.Hostiles.Add(p);
+                        ok = true;
+                    }
+                }
+                if (!ok) { error = "créature hostile impossible à placer"; return null; }
+            }
 
             grid.ComputeDiscoverable(L.fog != null ? L.fog.nearRadius : 2.5f);
             if (grid.DiscoverableCount == 0) { error = "rien à découvrir"; return null; }

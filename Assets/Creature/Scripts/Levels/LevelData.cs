@@ -19,6 +19,7 @@ namespace Creature.Levels
         public ObstacleParams obstacles = new ObstacleParams();
         public PlantParams plants = new PlantParams();
         public DangerParams dangers = new DangerParams();
+        public HostileParams hostiles = new HostileParams();
         public HealthParams health = new HealthParams();
         public EnergyParams energy = new EnergyParams();
         public FogParams fog = new FogParams();
@@ -75,6 +76,24 @@ namespace Creature.Levels
         /// <summary>Points de vie perdus par seconde de contact.</summary>
         public float damagePerSecond = 20f;
         public float minSpacing = 2.5f;
+    }
+
+    [Serializable]
+    public class HostileParams
+    {
+        public int count = 0;
+        /// <summary>Vitesse en chasse, en fraction de la vitesse maximale de la créature.</summary>
+        public float speedRatio = 0.8f;
+        /// <summary>Vitesse d'errance, en fraction de la vitesse de chasse.</summary>
+        public float wanderFactor = 0.5f;
+        public float visionRange = 8f;
+        public float visionHalfAngle = 75f;
+        /// <summary>Abandon de la poursuite après tant de secondes sans voir la créature.</summary>
+        public float loseSeconds = 4f;
+        public float damagePerSecond = 30f;
+        /// <summary>Distance minimale au départ de la créature.</summary>
+        public float minSpawnDistance = 12f;
+        public float minSpacing = 4f;
     }
 
     [Serializable]

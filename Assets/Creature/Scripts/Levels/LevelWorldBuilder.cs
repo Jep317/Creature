@@ -10,6 +10,9 @@ namespace Creature.Levels
         public static readonly Color TrunkColor = new Color(0.45f, 0.30f, 0.18f);
         public static readonly Color LeafColor = new Color(0.22f, 0.55f, 0.24f);
         public static readonly Color FruitColor = new Color(1.0f, 0.68f, 0.12f);
+        public static readonly Color HostileColor = new Color(0.30f, 0.12f, 0.28f);
+        public static readonly Color HostileEyeColor = new Color(1.0f, 0.15f, 0.1f);
+        public const float HostileRadius = 0.35f;
 
         public static World Build(LevelData level, MapLayout m, int seed, Transform parent)
         {
@@ -102,6 +105,35 @@ namespace Creature.Levels
                     spike.transform.localRotation = Quaternion.Euler(0f, 45f * k, 0f);
                 }
                 AddStimulus(w, go, StimulusKind.Danger, MapGenerator.DangerRadius);
+            }
+
+            // Créatures hostiles (niveau 6) : elles se déplacent seules (scriptées), sur la grille de la carte
+            for (int i = 0; i < m.Hostiles.Count; i++)
+            {
+                var p = m.Hostiles[i];
+                var go = new GameObject("Créature hostile " + (i + 1));
+                go.transform.SetParent(root, false);
+                go.transform.localPosition = new Vector3(p.X, 0f, p.Z);
+                var cap = go.AddComponent<CapsuleCollider>();
+                cap.radius = HostileRadius;
+                cap.height = 0.9f;
+                cap.center = new Vector3(0f, 0.45f, 0f);
+                var rb = go.AddComponent<Rigidbody>();
+                rb.isKinematic = true;
+                rb.useGravity = false;
+                Visuals.Prim(PrimitiveType.Capsule, "Corps", go.transform, new Vector3(0f, 0.45f, 0f), new Vector3(0.7f, 0.45f, 0.8f), HostileColor, false);
+                for (int k = 0; k < 5; k++)
+                {
+                    var spike = Visuals.Prim(PrimitiveType.Cube, "Épine", go.transform, new Vector3(0f, 0.95f, -0.25f + 0.13f * k),
+                        new Vector3(0.06f, 0.22f, 0.06f), HostileColor * 0.7f, false);
+                    spike.transform.localRotation = Quaternion.Euler(-20f, 0f, 45f);
+                }
+                Visuals.Prim(PrimitiveType.Sphere, "Œil", go.transform, new Vector3(-0.12f, 0.68f, 0.3f), Vector3.one * 0.09f, HostileEyeColor, false);
+                Visuals.Prim(PrimitiveType.Sphere, "Œil", go.transform, new Vector3(0.12f, 0.68f, 0.3f), Vector3.one * 0.09f, HostileEyeColor, false);
+                AddStimulus(w, go, StimulusKind.Hostile, HostileRadius);
+                var hz = go.AddComponent<Hostile>();
+                hz.Init(m.Grid, seed * 977 + i * 31 + 7);
+                w.Hostiles.Add(hz);
             }
             return w;
         }

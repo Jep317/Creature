@@ -25,6 +25,7 @@ namespace Creature.Levels
             public bool Remembered;        // déjà vu au moins une fois
             public bool RememberedPresent; // présent la dernière fois qu'il a été vu
             public int Shown = -1;         // 0 caché, 1 assombri, 2 normal
+            public bool Moving;            // créature hostile : visible seulement là où la vue porte en ce moment
         }
 
         readonly FogOfWar fog;
@@ -69,7 +70,7 @@ namespace Creature.Levels
                 foreach (var r in s.GetComponentsInChildren<Renderer>(true))
                     if (r.GetComponentInParent<Stimulus>(true) == s) own.Add(r);
                 if (own.Count == 0) continue;
-                var e = new Entry { S = s, Renderers = own.ToArray(), BaseColors = new Color[own.Count] };
+                var e = new Entry { S = s, Renderers = own.ToArray(), BaseColors = new Color[own.Count], Moving = s.GetComponent<Hostile>() != null };
                 var b = own[0].bounds;
                 for (int i = 0; i < own.Count; i++)
                 {
@@ -98,9 +99,19 @@ namespace Creature.Levels
         /// <summary>Met l'affichage à jour si le brouillard a changé.</summary>
         public void Refresh()
         {
+            var st = fog.State;
+            // Ce qui bouge n'a pas de souvenir : montré seulement si sa case est en vue maintenant.
+            var g = fog.Grid;
+            foreach (var e in entries)
+            {
+                if (!e.Moving || e.S == null) continue;
+                var p = e.S.transform.position;
+                int i = g.CI(p.x), j = g.CJ(p.z);
+                Apply(e, g.In(i, j) && st[g.Index(i, j)] == FogOfWar.Visible ? 2 : 0);
+            }
+
             if (fog.Version == version) return;
             version = fog.Version;
-            var st = fog.State;
             for (int k = 0; k < st.Length; k++)
                 pixels[k] = st[k] == FogOfWar.Visible ? VisibleColor : st[k] == FogOfWar.Seen ? SeenColor : NeverColor;
             tex.SetPixels32(pixels);
@@ -108,7 +119,7 @@ namespace Creature.Levels
 
             foreach (var e in entries)
             {
-                if (e.S == null) continue;
+                if (e.S == null || e.Moving) continue;
                 bool visible = false, discovered = false;
                 foreach (int k in e.Cells)
                 {

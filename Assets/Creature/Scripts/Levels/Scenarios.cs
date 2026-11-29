@@ -89,6 +89,17 @@ namespace Creature.Levels
                 Level.fog.coneRange > 0f ? Level.fog.coneRange : sim.Senses.VisionRange,
                 Level.fog.coneHalfAngle > 0f ? Level.fog.coneHalfAngle : sim.Senses.VisionHalfAngle);
             View = new FogView(sim.World, Fog);
+            var hp = Level.hostiles;
+            if (hp != null && sim.World != null)
+            {
+                float maxSpeed = sim.Locomotion != null && sim.Locomotion.MaxSpeed > 0f ? sim.Locomotion.MaxSpeed : 1.6f;
+                foreach (var hz in sim.World.Hostiles)
+                {
+                    if (hz == null) continue;
+                    hz.WanderSpeedFactor = hp.wanderFactor;
+                    hz.SetTarget(sim.Body.transform, hp.speedRatio * maxSpeed, hp.visionRange, hp.visionHalfAngle, hp.loseSeconds);
+                }
+            }
             UpdateFog(sim);
             fogTimer = 0f;
         }
@@ -109,6 +120,11 @@ namespace Creature.Levels
             {
                 Health = Mathf.Max(0f, Health - Level.dangers.damagePerSecond * dt);
                 if (Health <= 0f) { End(sim, LevelOutcome.Dead, "ses blessures"); return; }
+            }
+            if (Level.health.enabled && Level.hostiles != null && Level.hostiles.count > 0 && sim.Board.Get("toucher.hostile") > 0.5f)
+            {
+                Health = Mathf.Max(0f, Health - Level.hostiles.damagePerSecond * dt);
+                if (Health <= 0f) { End(sim, LevelOutcome.Dead, "attrapée par une créature hostile"); return; }
             }
             if (Level.energy.lethal && sim.Inner.Energy <= 0f) { End(sim, LevelOutcome.Dead, "épuisement : plus d'énergie"); return; }
 

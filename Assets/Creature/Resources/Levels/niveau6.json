@@ -1,0 +1,16 @@
+{
+  "id": "niveau6",
+  "order": 6,
+  "name": "Prédateurs",
+  "description": "Des créatures hostiles errent sur la carte. Si elles voient la créature, elles la prennent en chasse (un peu moins vite qu'elle) et la blessent au contact.",
+  "size": { "areaFactor": 1.0 },
+  "layout": "complex",
+  "obstacles": { "count": 12, "sizeMin": 2, "sizeMax": 6, "minPassage": 1.6, "deadEndsMin": 2, "centerFraction": 0.85, "convexShare": 0.25 },
+  "plants": { "count": 8, "regrowSeconds": 30, "regrowJitter": 0.2, "minSpacing": 6 },
+  "dangers": { "count": 15, "damagePerSecond": 20, "minSpacing": 2.5 },
+  "hostiles": { "count": 3, "speedRatio": 0.8, "wanderFactor": 0.5, "visionRange": 8, "visionHalfAngle": 75, "loseSeconds": 4, "damagePerSecond": 30, "minSpawnDistance": 12, "minSpacing": 4 },
+  "health": { "enabled": true, "initial": 100 },
+  "energy": { "initial": 0.8, "drainScale": 0.25, "lethal": true },
+  "fog": { "cell": 0.5, "nearRadius": 2.5 },
+  "success": { "discoveredPercent": 100 }
+}

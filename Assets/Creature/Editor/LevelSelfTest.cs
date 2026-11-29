@@ -47,6 +47,10 @@ namespace Creature.EditorTools
                             Check(g.NearestReachable(p.Fruit.X, p.Fruit.Z, 0.7f) <= 0.7f, "fruit inaccessible");
                         }
                         Check(m.Dangers.Count == L.dangers.count, "dangers : " + m.Dangers.Count);
+                        int nh = L.hostiles != null ? L.hostiles.count : 0;
+                        Check(m.Hostiles.Count == nh, "créatures hostiles : " + m.Hostiles.Count);
+                        foreach (var hz in m.Hostiles)
+                            Check(g.Reachable[g.Index(g.CI(hz.X), g.CJ(hz.Z))], "créature hostile hors du sol atteignable");
                         if (L.obstacles.deadEndsMin > 0) Check(m.DeadEnds.Count >= L.obstacles.deadEndsMin, "culs-de-sac : " + m.DeadEnds.Count);
                         Check(g.DiscoverableCount > 0, "rien à découvrir");
                         minDisc = Math.Min(minDisc, g.DiscoverableCount * g.Cell * g.Cell);

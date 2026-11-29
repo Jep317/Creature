@@ -13,6 +13,7 @@ namespace Creature.Simulation
         public readonly List<Stimulus> Stimuli = new List<Stimulus>();
         public readonly List<Congener> Congeners = new List<Congener>();
         public readonly List<Levels.Plant> Plants = new List<Levels.Plant>();
+        public readonly List<Levels.Hostile> Hostiles = new List<Levels.Hostile>();
         public Vector3 Spawn = new Vector3(0f, 0f, 0f);
         public float SpawnYaw = 0f;   // degrés
         public float HalfSize = 10f;
@@ -22,6 +23,7 @@ namespace Creature.Simulation
         {
             foreach (var c in Congeners) if (c != null) c.Step(dt);
             foreach (var p in Plants) if (p != null) p.Step(dt);
+            foreach (var hz in Hostiles) if (hz != null) hz.Step(dt);
         }
 
         public void Destroy()

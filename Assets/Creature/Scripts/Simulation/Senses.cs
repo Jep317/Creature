@@ -141,8 +141,8 @@ namespace Creature.Simulation
         public float ExploreLookahead = 3f;     // distance des points comparés pour trouver le lieu le moins connu
         public int ExploreDirections = 12;
 
-        static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu", "plante" };
-        static readonly int[] VisionKinds = { 0, 1, 2, 4, 5 };
+        static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu", "plante", "hostile" };
+        static readonly int[] VisionKinds = { 0, 1, 2, 4, 5, 6 };
         static readonly string[] VisionFields = { "vue", "angle", "distance", "proximite" };
 
         readonly System.Collections.Generic.Dictionary<Stimulus, float> familiarity = new System.Collections.Generic.Dictionary<Stimulus, float>();
@@ -205,7 +205,7 @@ namespace Creature.Simulation
                 if (!LineOfSight(eye, s)) continue;
                 int k = (int)s.Kind;
                 if (dist < nearDist[k]) { nearest[k] = s; nearDist[k] = dist; nearAngle[k] = angle; }
-                if (s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant) continue;
+                if (s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
                 if (dist < objDist) { obj = s; objDist = dist; objAngle = angle; }
                 float novelty = 1f - Familiarity(s);
                 if (novelty < NoveltyMin) continue;
@@ -229,7 +229,7 @@ namespace Creature.Simulation
             }
             foreach (var s in world.Stimuli)
             {
-                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant) continue;
+                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
                 var to = Flat(s.transform.position - t.position);
                 if (to.magnitude - s.Radius > ExamineRange) continue;
                 if (Mathf.Abs(Vector3.SignedAngle(gazeDir, to, Vector3.up)) > ExamineHalfAngle) continue;
@@ -269,7 +269,7 @@ namespace Creature.Simulation
             }
 
             // --- États internes ---
-            inner.Update(dt, board.Get("toucher.danger") > 0.5f, loco.MaxSpeed > 0f ? loco.ForwardSpeed / loco.MaxSpeed : 0f);
+            inner.Update(dt, board.Get("toucher.danger") > 0.5f || board.Get("toucher.hostile") > 0.5f, loco.MaxSpeed > 0f ? loco.ForwardSpeed / loco.MaxSpeed : 0f);
             board.Set("interne.faim", inner.Hunger);
             board.Set("interne.douleur", inner.Pain);
             board.Set("interne.fatigue", inner.Fatigue);
