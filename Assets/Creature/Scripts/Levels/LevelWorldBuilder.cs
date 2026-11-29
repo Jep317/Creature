@@ -58,7 +58,7 @@ namespace Creature.Levels
                         go = Visuals.Prim(PrimitiveType.Cylinder, "Obstacle " + n, root, pos, new Vector3(2f * s.Radius, s.Height / 2f, 2f * s.Radius), WorldBuilder.ObstacleColor, true);
                         break;
                     default:
-                        go = Prism("Obstacle " + n, root, s);
+                        go = s.Rock ? Rock("Rochers " + n, root, s) : Prism("Obstacle " + n, root, s);
                         break;
                 }
                 AddStimulus(w, go, StimulusKind.Obstacle, 0f);
@@ -119,6 +119,116 @@ namespace Creature.Levels
             s.Radius = radius;
             w.Stimuli.Add(s);
             return s;
+        }
+
+        /// <summary>
+        /// Amas de rochers : un gros rocher dont l'emprise au sol est exactement le polygone convexe de la carte
+        /// (même volume de collision que la grille), au relief irrégulier, et quelques rochers plus petits posés
+        /// à l'intérieur de cette emprise (purement visuels).
+        /// </summary>
+        static GameObject Rock(string name, Transform root, ShapeDef s)
+        {
+            var rng = new Creature.Brain.Rng(s.RockSeed);
+            var go = new GameObject(name);
+            go.transform.SetParent(root, false);
+            go.transform.localPosition = new Vector3(s.CX, 0f, s.CZ);
+            go.transform.localRotation = Quaternion.Euler(0f, s.Yaw, 0f);
+            float g = rng.Range(-0.06f, 0.06f);
+            var color = new Color(0.50f + g + rng.Range(-0.02f, 0.02f), 0.47f + g, 0.43f + g + rng.Range(-0.03f, 0.03f));
+            var mesh = RockMesh(s.PX, s.PZ, s.Height, rng, name);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = Visuals.Mat(color);
+            var col = go.AddComponent<MeshCollider>();
+            col.sharedMesh = mesh;
+            col.convex = true;
+
+            // rochers secondaires, entièrement dans l'emprise (n'en changent pas la forme)
+            var local = new ShapeDef { Kind = ShapeKind.Prism, PX = s.PX, PZ = s.PZ };
+            int extra = 1 + (int)(rng.Next() * 3f);
+            for (int k = 0; k < extra; k++)
+            {
+                float ang = rng.Range(0f, 2f * Mathf.PI);
+                float rmax = local.BoundRadius();
+                float r = rmax * rng.Range(0.18f, 0.32f);
+                Vector2 c = Vector2.zero;
+                bool ok = false;
+                for (float t = 0.85f; t > 0.1f; t -= 0.08f)
+                {
+                    c = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * rmax * t;
+                    if (local.Contains(c.x, c.y, -r)) { ok = true; break; }
+                }
+                if (!ok) continue;
+                int m = 7 + (int)(rng.Next() * 4f);
+                var px = new float[m];
+                var pz = new float[m];
+                for (int i = 0; i < m; i++)
+                {
+                    float a = i * 2f * Mathf.PI / m + rng.Range(-0.25f, 0.25f);
+                    float rr = r * rng.Range(0.75f, 1f);
+                    px[i] = Mathf.Cos(a) * rr;
+                    pz[i] = Mathf.Sin(a) * rr;
+                }
+                var small = new GameObject("Rocher");
+                small.transform.SetParent(go.transform, false);
+                small.transform.localPosition = new Vector3(c.x, 0f, c.y);
+                small.AddComponent<MeshFilter>().sharedMesh = RockMesh(px, pz, s.Height * rng.Range(0.35f, 0.6f), rng, "Rocher");
+                var c2 = color * rng.Range(0.88f, 1.08f);
+                c2.a = 1f;
+                small.AddComponent<MeshRenderer>().sharedMaterial = Visuals.Mat(c2);
+            }
+            return go;
+        }
+
+        /// <summary>
+        /// Maillage d'un rocher : la base (sommets dans le sens trigonométrique en x, z), deux couronnes resserrées
+        /// et irrégulières, et un sommet. Facettes à plat (aspect taillé).
+        /// </summary>
+        static Mesh RockMesh(float[] px, float[] pz, float h, Creature.Brain.Rng rng, string name)
+        {
+            int n = px.Length;
+            float cx = 0f, cz = 0f;
+            for (int i = 0; i < n; i++) { cx += px[i]; cz += pz[i]; }
+            cx /= n; cz /= n;
+            var rings = new List<Vector3[]>();
+            rings.Add(new Vector3[n]);
+            for (int i = 0; i < n; i++) rings[0][i] = new Vector3(px[i], 0f, pz[i]);
+            float[] heights = { rng.Range(0.45f, 0.65f), rng.Range(0.78f, 0.92f) };
+            float[] scales = { rng.Range(0.82f, 0.95f), rng.Range(0.45f, 0.65f) };
+            for (int r = 0; r < 2; r++)
+            {
+                var ring = new Vector3[n];
+                for (int i = 0; i < n; i++)
+                {
+                    float sc = scales[r] * rng.Range(0.88f, 1.05f);
+                    sc = Mathf.Min(sc, 0.98f);
+                    ring[i] = new Vector3(cx + (px[i] - cx) * sc, h * heights[r] * rng.Range(0.9f, 1.1f), cz + (pz[i] - cz) * sc);
+                }
+                rings.Add(ring);
+            }
+            var top = new Vector3(cx + rng.Range(-0.1f, 0.1f), h, cz + rng.Range(-0.1f, 0.1f));
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            void Tri(Vector3 a, Vector3 b, Vector3 c) { int k = verts.Count; verts.Add(a); verts.Add(b); verts.Add(c); tris.Add(k); tris.Add(k + 1); tris.Add(k + 2); }
+            for (int r = 0; r + 1 < rings.Count; r++)
+            {
+                var lo = rings[r];
+                var hi = rings[r + 1];
+                for (int i = 0; i < n; i++)
+                {
+                    int j = (i + 1) % n;
+                    // vue de l'extérieur, Unity attend le sens horaire (même ordre que les côtés du prisme)
+                    Tri(lo[i], hi[j], lo[j]);
+                    Tri(lo[i], hi[i], hi[j]);
+                }
+            }
+            var last = rings[rings.Count - 1];
+            for (int i = 0; i < n; i++) Tri(last[i], top, last[(i + 1) % n]);
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         /// <summary>Prisme droit à base polygonale convexe (sommets dans le sens trigonométrique en x, z).</summary>

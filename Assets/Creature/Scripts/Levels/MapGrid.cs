@@ -214,6 +214,8 @@ namespace Creature.Levels
         public float[] PX, PZ;       // prisme : sommets (repère local, sens trigonométrique), polygone convexe
         public float Height = 1.2f;
         public int Group = -1;       // formes complexes : indice de la forme dont ce segment fait partie
+        public bool Rock;            // prisme affiché comme un amas de rochers
+        public int RockSeed;
 
         /// <summary>Point du monde -> repère local de la forme.</summary>
         void ToLocal(float x, float z, out float lx, out float lz)

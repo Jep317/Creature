@@ -232,7 +232,7 @@ namespace Creature.Levels
                         parts = new List<ShapeDef> { ConvexShape(ob, rng) };
                     else
                     {
-                        int kind = deadEndsLeft > 0 ? (rng.Next() < 0.5f ? 1 : 4) : (int)(rng.Next() * 5f);
+                        int kind = deadEndsLeft > 0 ? 4 + (int)(rng.Next() * 5f) : (int)(rng.Next() * 9f);
                         parts = ComplexShape(ob, rng, kind, out deadEnd, out isDeadEnd);
                     }
                     br = 0f;
@@ -255,7 +255,7 @@ namespace Creature.Levels
                         s.CX = c.X + wx; s.CZ = c.Z + wz;
                         s.Yaw += yaw;
                         s.Group = group;
-                        s.Height = ob.height;
+                        if (!s.Rock) s.Height = ob.height;
                         m.Obstacles.Add(s);
                     }
                     if (isDeadEnd)
@@ -270,26 +270,28 @@ namespace Creature.Levels
             }
         }
 
+        /// <summary>
+        /// Obstacle convexe : un rocher (amas de rochers à l'affichage). Son emprise au sol est un polygone convexe
+        /// irrégulier ; le relief, les rochers secondaires et la couleur sont tirés au moment de la construction.
+        /// </summary>
         static ShapeDef ConvexShape(ObstacleParams ob, Rng rng)
         {
             float a = rng.Range(ob.sizeMin, ob.sizeMax), b = rng.Range(ob.sizeMin, ob.sizeMax);
-            float r = rng.Next();
-            if (r < 0.4f) return new ShapeDef { Kind = ShapeKind.Box, SX = a, SZ = b, Yaw = 0f };
-            if (r < 0.65f) return new ShapeDef { Kind = ShapeKind.Cylinder, Radius = 0.5f * a };
-            // prisme : enveloppe convexe de points tirés dans une ellipse
-            int n = 5 + (int)(rng.Next() * 4f);
+            int n = 9 + (int)(rng.Next() * 6f);
+            float step = (float)(2.0 * Math.PI) / n;
+            float phase = rng.Range(0f, step);
             var pts = new List<P2>();
             for (int i = 0; i < n; i++)
             {
-                double t = rng.Range(0f, (float)(2.0 * Math.PI));
-                float rr = 0.5f * (0.7f + 0.3f * rng.Next());
+                double t = phase + i * step + rng.Range(-0.35f, 0.35f) * step;
+                float rr = 0.5f * rng.Range(0.72f, 1f);
                 pts.Add(new P2((float)Math.Cos(t) * a * rr, (float)Math.Sin(t) * b * rr));
             }
             var hull = ConvexHull(pts);
-            if (hull.Count < 3) return new ShapeDef { Kind = ShapeKind.Box, SX = a, SZ = b };
-            var s = new ShapeDef { Kind = ShapeKind.Prism, PX = new float[hull.Count], PZ = new float[hull.Count] };
-            for (int i = 0; i < hull.Count; i++) { s.PX[i] = hull[i].X; s.PZ[i] = hull[i].Z; }
-            return s;
+            var sh = new ShapeDef { Kind = ShapeKind.Prism, Rock = true, RockSeed = (int)(rng.NextUInt() & 0x7fffffff),
+                Height = rng.Range(1.3f, 2.1f), PX = new float[hull.Count], PZ = new float[hull.Count] };
+            for (int i = 0; i < hull.Count; i++) { sh.PX[i] = hull[i].X; sh.PZ[i] = hull[i].Z; }
+            return sh;
         }
 
         /// <summary>Enveloppe convexe (chaîne monotone), sommets dans le sens trigonométrique (x, z).</summary>
@@ -330,7 +332,7 @@ namespace Creature.Levels
         static List<ShapeDef> ComplexShape(ObstacleParams ob, Rng rng, int kind, out P2 deadEnd, out bool isDeadEnd)
         {
             var l = new List<ShapeDef>();
-            float open = ob.minPassage + 1f;   // largeur intérieure minimale d'un creux
+            float open = ob.minPassage + 1.4f;   // distance minimale entre les axes des murs d'un creux
             float S = Math.Max(ob.sizeMax, 3.5f);
             deadEnd = default;
             isDeadEnd = false;
@@ -375,7 +377,50 @@ namespace Creature.Levels
                     isDeadEnd = d >= 3f;
                     break;
                 }
-                default: // couloir en impasse, long et étroit
+                case 4: // long couloir droit en impasse
+                {
+                    float w = rng.Range(open, open + 0.8f), d = rng.Range(6f, Math.Max(6.1f, S * 2f));
+                    Corridor(l, new[] { new P2(0f, d / 2), new P2(0f, -d / 2) }, w, out deadEnd);
+                    isDeadEnd = true;
+                    break;
+                }
+                case 5: // couloir coudé (en L)
+                {
+                    float w = rng.Range(open, open + 0.8f), d1 = rng.Range(4f, S * 1.4f), d2 = rng.Range(3.5f, S * 1.2f);
+                    float side = rng.Next() < 0.5f ? -1f : 1f;
+                    Corridor(l, new[] { new P2(0f, d1 / 2), new P2(0f, -d1 / 2), new P2(side * d2, -d1 / 2) }, w, out deadEnd);
+                    isDeadEnd = true;
+                    break;
+                }
+                case 6: // couloir en S (deux coudes)
+                {
+                    float w = rng.Range(open, open + 0.6f), d1 = rng.Range(3.5f, S), d2 = rng.Range(3.5f, S), d3 = rng.Range(3f, S);
+                    float side = rng.Next() < 0.5f ? -1f : 1f;
+                    Corridor(l, new[] { new P2(0f, d1), new P2(0f, 0f), new P2(side * d2, 0f), new P2(side * d2, -d3) }, w, out deadEnd);
+                    isDeadEnd = true;
+                    break;
+                }
+                case 7: // épingle : on entre, on tourne et on revient en parallèle (fond loin de l'entrée)
+                {
+                    float w = rng.Range(open, open + 0.5f), d = rng.Range(5f, Math.Max(5.1f, S * 1.5f));
+                    float c = w + WallThickness;   // les deux branches partagent leur mur
+                    float side = rng.Next() < 0.5f ? -1f : 1f;
+                    Corridor(l, new[] { new P2(0f, d / 2), new P2(0f, -d / 2), new P2(side * c, -d / 2), new P2(side * c, d / 2 - rng.Range(0.5f, 2f)) }, w, out deadEnd);
+                    isDeadEnd = true;
+                    break;
+                }
+                case 8: // spirale carrée qui s'enroule vers l'intérieur
+                {
+                    float w = rng.Range(open, open + 0.4f), sp = w + WallThickness + 0.2f;
+                    float L = rng.Range(Math.Max(2.2f * sp, 6.5f), Math.Max(2.3f * sp, S * 1.6f));
+                    float side = rng.Next() < 0.5f ? -1f : 1f;
+                    var path = new[] { new P2(0f, 0f), new P2(0f, -L), new P2(side * L, -L), new P2(side * L, -sp), new P2(side * 2f * sp, -sp) };
+                    for (int i = 0; i < path.Length; i++) path[i] = new P2(path[i].X - side * L / 2, path[i].Z + L / 2);
+                    Corridor(l, path, w, out deadEnd);
+                    isDeadEnd = true;
+                    break;
+                }
+                default: // couloir court en impasse
                 {
                     float w = rng.Range(open, open + 0.6f), d = rng.Range(4f, Math.Max(4.1f, S * 1.6f));
                     l.Add(Seg(-w / 2, -d / 2, w / 2, -d / 2));
@@ -388,5 +433,42 @@ namespace Creature.Levels
             }
             return l;
         }
+
+        /// <summary>
+        /// Couloir fermé au bout, le long d'un chemin à angles droits (entrée au premier point, fond au dernier).
+        /// Les murs sont les deux bords décalés de w/2, plus un mur de fond.
+        /// </summary>
+        static void Corridor(List<ShapeDef> l, P2[] path, float w, out P2 deadEnd)
+        {
+            int n = path.Length;
+            var left = new P2[n];
+            var right = new P2[n];
+            for (int i = 0; i < n; i++)
+            {
+                float nx = 0f, nz = 0f;
+                if (i > 0) { Normal(path[i - 1], path[i], out float ax, out float az); nx += ax; nz += az; }
+                if (i < n - 1) { Normal(path[i], path[i + 1], out float bx, out float bz); nx += bx; nz += bz; }
+                // aux coudes à angle droit, la somme des deux normales donne exactement le coin décalé
+                left[i] = new P2(path[i].X + nx * w / 2, path[i].Z + nz * w / 2);
+                right[i] = new P2(path[i].X - nx * w / 2, path[i].Z - nz * w / 2);
+            }
+            for (int i = 0; i < n - 1; i++)
+            {
+                l.Add(Seg(left[i].X, left[i].Z, left[i + 1].X, left[i + 1].Z));
+                l.Add(Seg(right[i].X, right[i].Z, right[i + 1].X, right[i + 1].Z));
+            }
+            l.Add(Seg(left[n - 1].X, left[n - 1].Z, right[n - 1].X, right[n - 1].Z));
+            float dx = path[n - 1].X - path[n - 2].X, dz = path[n - 1].Z - path[n - 2].Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            deadEnd = new P2(path[n - 1].X - dx / len * 1.2f, path[n - 1].Z - dz / len * 1.2f);
+        }
+
+        static void Normal(P2 a, P2 b, out float nx, out float nz)
+        {
+            float dx = b.X - a.X, dz = b.Z - a.Z;
+            float len = (float)Math.Sqrt(dx * dx + dz * dz);
+            nx = -dz / len; nz = dx / len;
+        }
+
     }
 }
