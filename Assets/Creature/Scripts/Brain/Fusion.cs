@@ -13,6 +13,8 @@ namespace Creature.Brain
         public string Label;
         public int VecSize;
         public float DominanceWeight; // importance pour déterminer le comportement dominant
+        /// <summary>Des propositions de ce canal peuvent-elles être fusionnées ? (une direction oui, « manger » non)</summary>
+        public bool Combinable = true;
         public Func<float[], float[]> ToVec;
         public Func<float[], float[]> FromVec;
 
@@ -46,7 +48,7 @@ namespace Creature.Brain
             });
             Add(new ChannelDef
             {
-                Name = "eat", Label = "Manger", VecSize = 1, DominanceWeight = 1f,
+                Name = "eat", Label = "Manger", VecSize = 1, DominanceWeight = 1f, Combinable = false,
                 ToVec = v => new[] { 1f },
                 FromVec = v => new float[0]
             });
@@ -72,6 +74,11 @@ namespace Creature.Brain
         public float[] Values;        // paramètres de l'action (angle, vitesse...)
         public BlockState Blocked;    // inhibée ou supprimée par un lien
         public float Contribution;    // part dans la commande finale (0..1), calculée par la fusion
+        public ResolverRuntime FromResolver; // proposition émise par un sélecteur / combinateur (sinon par un comportement)
+        public ResolverRuntime To;    // sélecteur / combinateur qui la reçoit (null = couche motrice)
+        public bool Rejected;         // reçue par un sélecteur / combinateur mais non retenue
+        /// <summary>Pour une proposition de sélecteur / combinateur : les propositions d'origine et leur part.</summary>
+        public readonly List<(Proposal p, float share)> Origins = new List<(Proposal p, float share)>();
     }
 
     /// <summary>Commande finale d'un canal, envoyée à la couche motrice.</summary>

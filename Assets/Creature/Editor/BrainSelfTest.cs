@@ -11,7 +11,7 @@ namespace Creature.EditorTools
     /// Vérifie, sans lancer la simulation, que chaque type de câble produit bien à l'exécution
     /// l'effet que la vue générale affiche. Menu : Creature > Tester le moteur du cerveau.
     /// </summary>
-    static class BrainSelfTest
+    static partial class BrainSelfTest
     {
         static int passed, failed;
         static readonly List<string> report = new List<string>();
@@ -36,6 +36,7 @@ namespace Creature.EditorTools
             Try("Banque : chaque comportement fourni se construit seul, sans erreur", BankBehaviors);
             Try("Mémoire de direction : compense la rotation du corps", DirectionMemory);
             Try("Prolonger : reste allumé la durée prévue", Sustain);
+            RunInternalStateTests();
             string head = $"[Creature] Test du moteur : {passed} réussi(s), {failed} échec(s).";
             if (failed == 0) Debug.Log(head + "\n" + string.Join("\n", report));
             else Debug.LogError(head + "\n" + string.Join("\n", report));

@@ -130,7 +130,7 @@ namespace Creature.Simulation
             accumulator = 0f;
             Physics.SyncTransforms();
 
-            Brain = new BrainRuntime(BrainData, Library.GetBehavior, Seed);
+            Brain = new BrainRuntime(BrainData, Library.GetBehavior, Seed, Inner.Variable);
             foreach (var e in Brain.Errors) Debug.LogWarning("[Creature] " + e);
             if (cameraRig != null) cameraRig.Target = Body.transform;
             BrainChanged?.Invoke();

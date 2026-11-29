@@ -312,7 +312,7 @@ namespace Creature.UI
             int shown = 0;
             foreach (var l in sim.Brain.Links)
             {
-                if (l.IsMotor) continue; // les câbles vers la couche motrice sont visibles dans la vue cerveau
+                if (l.IsCommand) continue; // les câbles vers la couche motrice sont visibles dans la vue cerveau
                 shown++;
                 var lab = Text("", 12);
                 linkLabels.Add((l, lab));
@@ -333,7 +333,7 @@ namespace Creature.UI
         // ---------- Mise à jour à chaque image ----------
 
         static string LinkTypeText(string t) =>
-            t == "suppress" ? "supprime" : t == "modulate" ? "module" : t == "normal" ? "→" : t == "reset" ? "réinitialise" : "inhibe";
+            t == "suppress" ? "supprime" : t == "excite" ? "influence (↑)" : t == "modulate" ? "module" : t == "normal" ? "→" : t == "reset" ? "réinitialise" : "inhibe";
 
         void Update()
         {
@@ -362,8 +362,8 @@ namespace Creature.UI
             foreach (var (l, lab) in linkLabels)
             {
                 var d = l.Data;
-                string src = l.Source != null ? l.Source.Name : l.IsPerception ? d.sourceNode : d.source;
-                string tgt = l.Target != null ? l.Target.Name : d.target;
+                string src = l.IsPerception ? d.sourceNode : sim.Brain.BlockName(d.source);
+                string tgt = sim.Brain.BlockName(d.target);
                 lab.text = (l.Active ? "● " : "○ ") + src + " " + LinkTypeText(d.type) + " " + tgt + (l.Error != null ? "  (erreur)" : "");
                 lab.style.color = l.Active ? new Color(1f, 0.75f, 0.35f) : DimText;
             }

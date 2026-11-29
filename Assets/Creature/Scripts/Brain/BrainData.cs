@@ -67,6 +67,13 @@ namespace Creature.Brain
         public string instance;      // id unique dans ce cerveau (par défaut = behavior)
         public float gain = 1f;
         public bool enabled = true;
+
+        // Pertinence (niveau d'activation graduel, inspiré de Maes). Sans câble d'activation (↑) vers ce
+        // comportement, sa pertinence vaut 1 et il fonctionne exactement comme avant.
+        // Avec au moins un câble : pertinence visée = base + somme des influences, bornée à [0, 1].
+        public float activationBase;          // pertinence de départ quand des influences existent
+        public float activationThreshold;     // en dessous : le comportement tourne mais n'exprime rien (0 = pas de seuil)
+        public float activationInertia = 0.3f; // temps (s) pour rejoindre la pertinence visée (lissage)
     }
 
     /// <summary>
@@ -79,6 +86,10 @@ namespace Creature.Brain
     /// - "suppress" : remplace la valeur d'une ENTRÉE (nœud port_in, ou entrée précise d'un nœud).
     /// - "reset"    : remet à zéro l'état interne du comportement cible quand la source franchit le seuil.
     /// - "modulate" : multiplie l'activation ou une sortie par (1 + gain × source).
+    /// - "excite"   : influence graduelle (Maes) : ajoute gain × source à la pertinence d'un comportement,
+    ///                ou gain × source (par seconde) à la valeur d'un état interne. Gain négatif : diminue.
+    /// Les états internes (BrainData.states) et les sélecteurs / combinateurs (BrainData.resolvers)
+    /// sont aussi des blocs : source ou cible = leur id.
     /// Source : l'activation d'un comportement (sourceNode vide), un nœud action, un nœud port_out,
     /// ou une perception (source = "perception", sourceNode = nom du signal).
     /// Chaque câble transporte une valeur et une intensité (0..1) : c'est l'intensité qui est comparée au seuil.
@@ -128,6 +139,48 @@ namespace Creature.Brain
         public string[] members = new string[0]; // instances de comportements
     }
 
+    /// <summary>
+    /// Bloc d'état interne : sensation physiologique (faim, fatigue, douleur, soif) ou état émotionnel
+    /// (stress, peur, colère, joie...). Valeur graduelle 0..1 (affichée sur 100), avec sa propre dynamique :
+    /// chaque seconde, valeur += rate + sensibilité × influences reçues, puis retour vers "baseline" à la vitesse "decay".
+    /// Les sensations sont liées au corps de l'individu (c'est le corps qui les fait évoluer : repas, effort, blessure) ;
+    /// les paramètres du bloc sont alors ceux de cet individu.
+    /// </summary>
+    [Serializable]
+    public class StateData
+    {
+        public string id;
+        public string kind;          // modèle dans StateLibrary (faim, stress, libre...)
+        public string name;
+        public float initial;
+        public float min;
+        public float max = 1f;
+        public float rate;           // évolution spontanée (par seconde, signée)
+        public float decay;          // vitesse de retour vers baseline (par seconde)
+        public float baseline;
+        public float sensitivity = 1f; // multiplie les influences reçues
+        public float high = 0.7f;    // seuil de la sortie « Élevé »
+    }
+
+    /// <summary>
+    /// Bloc de résolution des propositions concurrentes d'UN canal moteur.
+    /// kind "selector" : choisit une proposition (exclusif) ; kind "combiner" : fusionne des propositions compatibles.
+    /// Ce n'est pas un arbitre central : il ne voit que les câbles qu'on lui branche.
+    /// </summary>
+    [Serializable]
+    public class ResolverData
+    {
+        public string id;
+        public string kind = "selector";
+        public string name;
+        public string channel = "move";
+        public string mode = "max";   // sélecteur : max, proba ; combinateur : average, sum, softmax, direct
+        public float threshold = 0.05f; // poids minimal pour être candidat
+        public float inertia;         // sélecteur : bonus (×(1+inertie)) pour la proposition déjà retenue
+        public float hold;            // sélecteur : durée minimale (s) d'une décision
+        public float randomness;      // sélecteur : part d'aléatoire (0..1) : probabilité de choisir au hasard
+    }
+
     [Serializable]
     public class BrainData
     {
@@ -140,5 +193,7 @@ namespace Creature.Brain
         public ChannelRule[] channels = new ChannelRule[0];
         public BlockLayout[] layout = new BlockLayout[0];
         public GroupData[] groups = new GroupData[0];
+        public StateData[] states = new StateData[0];
+        public ResolverData[] resolvers = new ResolverData[0];
     }
 }

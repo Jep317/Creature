@@ -94,6 +94,9 @@ namespace Creature.Brain
             // --- Perceptions et sources ---
             Add(Def("sense", "Perception", NodeCategory.Perception, none, noneF,
                 (n, c) => c.Board.Get(n.Data.signal)));
+            // Pertinence du comportement lui-même (activation graduelle reçue par les câbles ↑ ; 1 sans influence).
+            Add(Def("pertinence", "Pertinence du comportement", NodeCategory.Source, none, noneF,
+                (n, c) => n.Behavior.Pertinence));
             Add(Def("constant", "Constante", NodeCategory.Source, none, noneF,
                 (n, c) => n.P("value"), new[] { "value" }, new[] { 1f }));
             Add(Def("noise", "Bruit", NodeCategory.Source, none, noneF, (n, c) =>

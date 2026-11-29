@@ -208,7 +208,11 @@ namespace Creature.Brain
         // ce que l'interface laisse brancher est exactement ce que le moteur sait exécuter.
 
         /// <summary>Où arrive un câble.</summary>
-        public enum TargetKind { Input, SuppressInput, InhibitOutput, Reset, Modulate, Motor }
+        public enum TargetKind { Input, SuppressInput, InhibitOutput, Reset, Modulate, Motor, Excite, Proposal }
+
+        /// <summary>Nom de la sortie (et de l'entrée) d'un sélecteur / combinateur dans la vue générale.</summary>
+        public const string ResolverOut = "sortie";
+        public const string ResolverIn = "propositions";
 
         /// <summary>Sortie d'où part un câble : instance + nœud (vide = activation), ou "perception" + signal.</summary>
         public struct Endpoint
@@ -223,6 +227,10 @@ namespace Creature.Brain
         {
             if (e.Instance == BrainRuntime.PerceptionId)
                 return e.Node != null && e.Node.Contains("angle") ? "dir" : "val";
+            if (brain.FindState(e.Instance) != null)
+                return e.Node == StateRuntime.HighOut ? "act" : string.IsNullOrEmpty(e.Node) || e.Node == StateRuntime.ValueOut ? "val" : null;
+            var rs = brain.FindResolver(e.Instance);
+            if (rs != null) return string.IsNullOrEmpty(e.Node) || e.Node == ResolverOut ? "cmd:" + rs.Data.channel : null;
             var b = brain.Find(e.Instance);
             if (b == null) return null;
             if (string.IsNullOrEmpty(e.Node)) return "act";
@@ -254,6 +262,7 @@ namespace Creature.Brain
                 case "cmd:look": return "Commande Regard";
                 case "cmd:turn": return "Commande Rotation";
                 case "cmd:eat": return "Commande Manger";
+                case "cmd": return "Commande";
             }
             return t ?? "?";
         }
@@ -273,6 +282,18 @@ namespace Creature.Brain
                     if (!st.StartsWith("cmd:")) return "La couche motrice reçoit des commandes, pas " + TypeLabel(st) + ".";
                     if (st != "cmd:" + to.Node) return "Ce canal attend " + TypeLabel("cmd:" + to.Node) + ", la sortie donne " + TypeLabel(st) + ".";
                     break;
+                case TargetKind.Proposal:
+                {
+                    var rs = brain.FindResolver(to.Instance);
+                    if (rs == null) return "Seul un sélecteur ou un combinateur reçoit des propositions.";
+                    if (from.Instance == to.Instance) return "Un bloc ne peut pas se recevoir lui-même.";
+                    if (st != "cmd:" + rs.Data.channel) return "Ce bloc résout " + TypeLabel("cmd:" + rs.Data.channel) + ", la sortie donne " + TypeLabel(st) + ".";
+                    break;
+                }
+                case TargetKind.Excite:
+                    if (!intensity) return "Une influence d'activation part d'une intensité ou d'une valeur, pas de " + TypeLabel(st) + ".";
+                    if (brain.Find(to.Instance) == null && brain.FindState(to.Instance) == null) return "Une influence vise un comportement (sa pertinence) ou un état interne.";
+                    break;
                 case TargetKind.Input:
                 case TargetKind.SuppressInput:
                 {
@@ -284,6 +305,12 @@ namespace Creature.Brain
                 case TargetKind.InhibitOutput:
                 {
                     if (!intensity) return "L'inhibition attend une intensité (Activation ou Valeur), pas " + TypeLabel(st) + ".";
+                    if (brain.FindState(to.Instance) != null)
+                    {
+                        if (to.Node != StateRuntime.ValueOut && to.Node != StateRuntime.HighOut) return "L'inhibition agit sur une sortie.";
+                        break;
+                    }
+                    if (brain.FindResolver(to.Instance) != null) break;
                     var tb = brain.Find(to.Instance);
                     if (tb == null) return "Cible inconnue.";
                     if (to.Node != BrainRuntime.ActivationNode)
@@ -296,10 +323,11 @@ namespace Creature.Brain
                 case TargetKind.Reset:
                 case TargetKind.Modulate:
                     if (!intensity) return (kind == TargetKind.Reset ? "Un reset" : "Une modulation") + " se déclenche sur une intensité (Activation ou Valeur), pas " + TypeLabel(st) + ".";
+                    if (kind == TargetKind.Reset && (brain.FindState(to.Instance) != null || brain.FindResolver(to.Instance) != null)) break;
                     if (brain.Find(to.Instance) == null) return "Seul un comportement peut être visé.";
                     break;
             }
-            var d = Describe(from, to, kind);
+            var d = Describe(brain, from, to, kind);
             if (brain.Data.links != null)
                 foreach (var l in brain.Data.links)
                     if (l != null && l.type == d.type && l.source == d.source && (l.sourceNode ?? "") == (d.sourceNode ?? "") &&
@@ -308,9 +336,12 @@ namespace Creature.Brain
             return null;
         }
 
-        static LinkData Describe(Endpoint from, Endpoint to, TargetKind kind)
+        static LinkData Describe(BrainRuntime brain, Endpoint from, Endpoint to, TargetKind kind)
         {
-            var d = new LinkData { source = from.Instance, sourceNode = from.Node ?? "", target = to.Instance, targetNode = to.Node ?? "", targetPort = "", threshold = 0.15f, hold = 0.3f, gain = 1f };
+            string srcNode = from.Node ?? "";
+            if (brain.FindResolver(from.Instance) != null) srcNode = "";
+            var d = new LinkData { source = from.Instance, sourceNode = srcNode, target = to.Instance, targetNode = to.Node ?? "", targetPort = "", threshold = 0.15f, hold = 0.3f, gain = 1f };
+            if (brain.FindResolver(to.Instance) != null) d.targetNode = "";
             switch (kind)
             {
                 case TargetKind.Motor: d.type = "normal"; d.target = BrainRuntime.MotorId; d.targetNode = ""; d.targetPort = to.Node; d.threshold = 0f; d.hold = 0f; break;
@@ -319,6 +350,8 @@ namespace Creature.Brain
                 case TargetKind.InhibitOutput: d.type = "inhibit"; break;
                 case TargetKind.Reset: d.type = "reset"; d.targetNode = ""; d.hold = 0f; break;
                 case TargetKind.Modulate: d.type = "modulate"; d.targetNode = ""; d.gain = -1f; d.threshold = 0f; d.hold = 0f; break;
+                case TargetKind.Excite: d.type = "excite"; d.targetNode = ""; d.threshold = 0f; d.hold = 0f; d.gain = brain.FindState(to.Instance) != null ? 0.5f : 1f; break;
+                case TargetKind.Proposal: d.type = "normal"; d.targetNode = ""; d.threshold = 0f; d.hold = 0f; break;
             }
             return d;
         }
@@ -328,13 +361,79 @@ namespace Creature.Brain
         {
             error = CanConnect(brain, from, to, kind);
             if (error != null) return null;
-            var d = Describe(from, to, kind);
+            var d = Describe(brain, from, to, kind);
             var list = new List<LinkData>(brain.Data.links ?? new LinkData[0]);
             string tgt = kind == TargetKind.Motor ? "motor." + to.Node : to.Instance + (string.IsNullOrEmpty(d.targetNode) ? "" : "." + d.targetNode);
             d.id = UniqueLinkId(list, d.type + ":" + from.Instance + (string.IsNullOrEmpty(from.Node) ? "" : "." + from.Node) + ">" + tgt);
             list.Add(d);
             brain.Data.links = list.ToArray();
             return d;
+        }
+
+        // ---------- Blocs d'état interne, sélecteurs et combinateurs ----------
+
+        /// <summary>Un id est-il déjà pris par un bloc du cerveau (comportement, état, sélecteur / combinateur) ?</summary>
+        public static bool IdTaken(BrainData brain, string id)
+        {
+            if (id == BrainRuntime.MotorId || id == BrainRuntime.PerceptionId) return true;
+            if (brain.behaviors != null) foreach (var r in brain.behaviors) if (r != null && (r.instance == id || (string.IsNullOrEmpty(r.instance) && r.behavior == id))) return true;
+            if (brain.states != null) foreach (var s in brain.states) if (s != null && s.id == id) return true;
+            if (brain.resolvers != null) foreach (var r in brain.resolvers) if (r != null && r.id == id) return true;
+            return false;
+        }
+
+        static string UniqueBlockId(BrainData brain, string baseId)
+        {
+            string id = baseId;
+            int k = 2;
+            while (IdTaken(brain, id)) id = baseId + "_" + k++;
+            return id;
+        }
+
+        /// <summary>Ajoute un bloc d'état (modèle StateLibrary). Une sensation du corps n'a qu'un bloc.</summary>
+        public static StateData AddState(BrainData brain, string kind, out string error)
+        {
+            error = null;
+            var def = StateLibrary.Get(kind);
+            if (def == null) { error = "état inconnu : " + kind; return null; }
+            if (def.Body && brain.states != null)
+                foreach (var s in brain.states)
+                    if (s != null && s.kind == kind) { error = "« " + def.Label + " » est déjà dans ce cerveau (une seule par corps)."; return null; }
+            var d = def.NewData(UniqueBlockId(brain, "etat_" + kind));
+            var list = new List<StateData>(brain.states ?? new StateData[0]) { d };
+            brain.states = list.ToArray();
+            return d;
+        }
+
+        /// <summary>Ajoute un sélecteur (kind "selector") ou un combinateur ("combiner") pour un canal.</summary>
+        public static ResolverData AddResolver(BrainData brain, string kind, string channel, out string error)
+        {
+            error = null;
+            var ch = ChannelDef.Get(channel);
+            if (ch == null) { error = "canal inconnu : " + channel; return null; }
+            bool sel = kind != "combiner";
+            if (!sel && !ch.Combinable) { error = "les commandes « " + ch.Label + " » ne se combinent pas : utilise un sélecteur."; return null; }
+            var d = new ResolverData
+            {
+                id = UniqueBlockId(brain, (sel ? "selecteur_" : "combinateur_") + channel),
+                kind = sel ? "selector" : "combiner", channel = channel,
+                mode = sel ? "max" : "average", threshold = 0.05f
+            };
+            var list = new List<ResolverData>(brain.resolvers ?? new ResolverData[0]) { d };
+            brain.resolvers = list.ToArray();
+            return d;
+        }
+
+        /// <summary>Retire un bloc d'état ou un sélecteur / combinateur, ses câbles et sa position. Renvoie le nombre de câbles retirés.</summary>
+        public static int RemoveBlock(BrainData brain, string id)
+        {
+            if (brain.states != null) brain.states = Array.FindAll(brain.states, s => s != null && s.id != id);
+            if (brain.resolvers != null) brain.resolvers = Array.FindAll(brain.resolvers, r => r != null && r.id != id);
+            if (brain.layout != null) brain.layout = Array.FindAll(brain.layout, p => p != null && p.id != id);
+            var links = new List<LinkData>(brain.links ?? new LinkData[0]);
+            int removed = links.RemoveAll(l => l != null && (l.source == id || l.target == id));
+            brain.links = links.ToArray();
+            return removed;
         }
 
         // ---------- Catégories (organisation seulement) ----------

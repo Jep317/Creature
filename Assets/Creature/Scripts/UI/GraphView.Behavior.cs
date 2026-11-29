@@ -205,7 +205,7 @@ namespace Creature.UI
                 {
                     var blk = n.Behavior.Blocked != BlockState.None ? n.Behavior.Blocked : n.OutputBlock;
                     float contrib = 0f;
-                    foreach (var pr in sim.Brain.Proposals) if (pr.Node == n) contrib = pr.Contribution;
+                    foreach (var pr in sim.Brain.Proposals) if (pr.Node == n && pr.FromResolver == null) contrib = Mathf.Max(contrib, pr.Contribution);
                     if (n.RawActivation <= 0.001f) { status.text = "au repos"; status.style.color = HudView.DimText; }
                     else if (blk != BlockState.None) { status.text = "action " + BlockText(blk); status.style.color = Warn; }
                     else if (contrib > 0.01f) { status.text = "transmise · part " + Mathf.RoundToInt(contrib * 100f) + " %"; status.style.color = cat; }

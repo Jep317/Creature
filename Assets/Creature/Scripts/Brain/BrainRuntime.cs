@@ -5,7 +5,12 @@ namespace Creature.Brain
 {
     public enum BlockState { None, Inhibited, Suppressed }
 
-    public enum BehaviorState { Disabled, Inactive, Active, Contributing, Inhibited, Suppressed }
+    /// <summary>
+    /// État visible d'un comportement. Exécution (il tourne), activation (pertinence), expression (ses propositions passent)
+    /// sont distinctes : NotSelected = il propose mais un sélecteur ne le retient pas ; Unmotivated = il tourne,
+    /// mais sa pertinence est sous son seuil, donc il n'exprime aucune commande.
+    /// </summary>
+    public enum BehaviorState { Disabled, Inactive, Active, Contributing, Inhibited, Suppressed, NotSelected, Unmotivated }
 
     /// <summary>Un nœud en cours d'exécution. Son état est lisible à tout moment (visualisation).</summary>
     public sealed class NodeRuntime
@@ -105,7 +110,7 @@ namespace Creature.Brain
         {
             float a = In(0);
             a = a < 0f ? 0f : (a > 1f ? 1f : a);
-            RawActivation = a * Behavior.Gain * Behavior.ModGain * OutputMult;
+            RawActivation = a * Behavior.Gain * Behavior.ModGain * OutputMult * Behavior.Expression;
             if (RawActivation < 0f) RawActivation = 0f;
             int n = Def.Inputs.Length - 1;
             if (ActionValues.Length != n) ActionValues = new float[n];
@@ -146,6 +151,26 @@ namespace Creature.Brain
         public float Activation;      // activation des actions réellement transmises
         public float Contribution;    // poids dans les commandes motrices finales
         public BehaviorState State;
+
+        // Pertinence (activation graduelle, Maes). Sans câble ↑ entrant : 1, rien ne change.
+        public bool Influenced;          // au moins un câble d'activation le vise
+        public float ExciteSum;          // somme des influences reçues ce pas-ci
+        public float PertinenceTarget = 1f;
+        public float Pertinence = 1f;
+        public bool Unmotivated;         // pertinence sous le seuil : tourne, n'exprime rien
+        /// <summary>Facteur appliqué à ses actions : pertinence, ou 0 sous le seuil.</summary>
+        public float Expression => Unmotivated ? 0f : Pertinence;
+
+        /// <summary>Pertinence visée, puis lissée (inertie). Appelé après les câbles, avant l'évaluation.</summary>
+        public void UpdatePertinence(float dt)
+        {
+            if (!Influenced) { PertinenceTarget = Pertinence = 1f; Unmotivated = false; return; }
+            float t = Ref.activationBase + ExciteSum;
+            PertinenceTarget = t < 0f ? 0f : (t > 1f ? 1f : t);
+            float tau = Ref.activationInertia;
+            Pertinence = tau <= dt ? PertinenceTarget : Pertinence + (PertinenceTarget - Pertinence) * (dt / tau);
+            Unmotivated = Ref.activationThreshold > 0f && Pertinence < Ref.activationThreshold;
+        }
 
         public BehaviorRuntime(BehaviorData data, BehaviorRef r)
         {
@@ -219,6 +244,7 @@ namespace Creature.Brain
         public void BeginStep()
         {
             ModGain = 1f;
+            ExciteSum = 0f;
             Blocked = BlockState.None;
             ActivationBlocked = false;
             foreach (var n in Nodes)
@@ -253,6 +279,8 @@ namespace Creature.Brain
                 n.Evaluated = false;
             }
             RawActivation = Activation = Contribution = ExportedActivation = 0f;
+            Pertinence = PertinenceTarget = Influenced ? Math.Max(0f, Math.Min(1f, Ref.activationBase)) : 1f;
+            Unmotivated = false;
         }
     }
 
@@ -269,8 +297,12 @@ namespace Creature.Brain
         public bool Active;             // le câble transporte / agit ce pas-ci
         public string Error;
         public bool IsMotor;            // vers la couche motrice (Data.targetPort = canal)
+        public bool IsCommand;          // porte une commande : vers la couche motrice ou un sélecteur / combinateur
+        public Proposal Proposal;       // commande : la proposition portée ce pas-ci (null = rien)
         public bool IsPerception;       // depuis une perception (Data.sourceNode = signal)
         public bool TargetsActivation;  // inhibition de la sortie "Activation"
+        public StateRuntime SourceState, TargetState;           // bloc d'état interne
+        public ResolverRuntime SourceResolver, TargetResolver;  // sélecteur / combinateur
         public bool Above;              // reset : la source était au-dessus du seuil au pas précédent
         public float LastFire = -10f;   // reset : instant du dernier déclenchement
 
@@ -286,6 +318,10 @@ namespace Creature.Brain
         public BrainData Data { get; private set; }
         public readonly Func<string, BehaviorData> Library;
         public readonly List<BehaviorRuntime> Behaviors = new List<BehaviorRuntime>();
+        public readonly List<StateRuntime> States = new List<StateRuntime>();
+        public readonly List<ResolverRuntime> Resolvers = new List<ResolverRuntime>();
+        /// <summary>Variables d'état du corps (faim, fatigue...) : les sensations liées s'y branchent. Peut être null (tests).</summary>
+        public readonly Func<string, StateVariable> Body;
         public readonly List<LinkRuntime> Links = new List<LinkRuntime>();
         public readonly List<Proposal> Proposals = new List<Proposal>();
         public readonly Dictionary<string, ChannelCommand> Commands = new Dictionary<string, ChannelCommand>();
@@ -303,13 +339,96 @@ namespace Creature.Brain
         public const float SignalOn = 0.05f;
         public float Time => ctx.Time;
 
-        public BrainRuntime(BrainData data, Func<string, BehaviorData> library, int seed)
+        public BrainRuntime(BrainData data, Func<string, BehaviorData> library, int seed, Func<string, StateVariable> body = null)
         {
             Data = data;
             Library = library;
+            Body = body;
             ctx.Rng = new Rng(seed);
             BrainMigration.Upgrade(data, library);
             Build();
+            foreach (var st in States) InitValue(st);
+        }
+
+        public StateRuntime FindState(string id)
+        {
+            foreach (var s in States) if (s.Id == id) return s;
+            return null;
+        }
+
+        public ResolverRuntime FindResolver(string id)
+        {
+            foreach (var r in Resolvers) if (r.Id == id) return r;
+            return null;
+        }
+
+        /// <summary>Le nom d'un bloc quelconque (comportement, état, sélecteur / combinateur).</summary>
+        public string BlockName(string id)
+        {
+            var b = Find(id); if (b != null) return b.Name;
+            var s = FindState(id); if (s != null) return s.Name;
+            var r = FindResolver(id); if (r != null) return r.Name;
+            if (id == MotorId) return "Couche motrice";
+            if (id == PerceptionId) return "Perceptions";
+            return id;
+        }
+
+        static void InitValue(StateRuntime st)
+        {
+            if (st.Var == null) return;
+            st.Var.Value = st.Data.initial;
+            st.Var.Clamp();
+            st.Var.Influence = st.Var.Trend = 0f;
+        }
+
+        void BuildStates()
+        {
+            var old = new Dictionary<string, StateRuntime>();
+            foreach (var s in States) old[s.Id] = s;
+            States.Clear();
+            var bodyUsed = new HashSet<string>();
+            if (Data.states != null)
+                foreach (var d in Data.states)
+                {
+                    if (d == null || string.IsNullOrEmpty(d.id)) continue;
+                    var def = StateLibrary.Get(d.kind);
+                    var st = new StateRuntime(d, def);
+                    StateVariable bodyVar = def != null && def.Body && Body != null ? Body(d.kind) : null;
+                    if (bodyVar != null && !bodyUsed.Add(d.kind))
+                    {
+                        Errors.Add($"état {d.id} : la sensation « {def.Label} » du corps a déjà un bloc");
+                        bodyVar = null;
+                    }
+                    if (bodyVar != null) { st.Var = bodyVar; st.BoundToBody = true; }
+                    else if (old.TryGetValue(d.id, out var o) && o.Data == d && !o.BoundToBody) st.Var = o.Var;
+                    else
+                    {
+                        st.Var = new StateVariable { Kind = d.kind };
+                        st.Var.Value = d.initial;
+                    }
+                    st.Var.CopyParams(d);   // les paramètres du bloc s'appliquent (y compris à l'individu)
+                    if (old.TryGetValue(d.id, out var prev)) { st.LastReset = prev.LastReset; st.Exported = prev.Exported; st.ExportedHigh = prev.ExportedHigh; }
+                    States.Add(st);
+                }
+        }
+
+        void BuildResolvers()
+        {
+            var old = new Dictionary<string, ResolverRuntime>();
+            foreach (var r in Resolvers) old[r.Id] = r;
+            Resolvers.Clear();
+            if (Data.resolvers == null) return;
+            foreach (var d in Data.resolvers)
+            {
+                if (d == null || string.IsNullOrEmpty(d.id)) continue;
+                var r = new ResolverRuntime(d);
+                if (old.TryGetValue(d.id, out var o) && o.Data == d) { r.Chosen = o.Chosen; r.ChosenSince = o.ChosenSince; r.Output = o.Output; r.LastReset = o.LastReset; }
+                var ch = ChannelDef.Get(d.channel);
+                if (ch == null) r.Error = "canal inconnu : " + d.channel;
+                else if (!r.IsSelector && !ch.Combinable) r.Error = "les commandes « " + ch.Label + " » ne se combinent pas : utiliser un sélecteur";
+                if (r.Error != null) Errors.Add($"{d.id} : {r.Error}");
+                Resolvers.Add(r);
+            }
         }
 
         public BehaviorRuntime Find(string instance)
@@ -361,6 +480,8 @@ namespace Creature.Brain
                     Behaviors.Add(b);
                     Errors.AddRange(b.Errors);
                 }
+            BuildStates();
+            BuildResolvers();
             BuildLinks();
         }
 
@@ -400,22 +521,25 @@ namespace Creature.Brain
         public void BuildLinks()
         {
             Links.Clear();
-            if (Data.links == null) return;
+            foreach (var b in Behaviors) b.Influenced = false;
+            if (Data.links == null) { OrderResolvers(); return; }
             foreach (var d in Data.links)
             {
                 if (d == null) continue;
                 var l = new LinkRuntime(d);
                 l.Error = Resolve(l);
                 if (l.Error != null) Errors.Add($"lien {d.id} : {l.Error}");
+                else if (l.Data.type == "excite" && l.Target != null) l.Target.Influenced = true;
                 Links.Add(l);
             }
+            OrderResolvers();
         }
 
         string Resolve(LinkRuntime l)
         {
             var d = l.Data;
             string type = d.type ?? "";
-            if (type != "normal" && type != "inhibit" && type != "suppress" && type != "reset" && type != "modulate")
+            if (type != "normal" && type != "inhibit" && type != "suppress" && type != "reset" && type != "modulate" && type != "excite")
                 return $"type inconnu : {d.type}";
 
             // Source
@@ -423,6 +547,15 @@ namespace Creature.Brain
             {
                 l.IsPerception = true;
                 if (string.IsNullOrEmpty(d.sourceNode)) return "perception sans signal";
+            }
+            else if ((l.SourceState = FindState(d.source)) != null)
+            {
+                if (!string.IsNullOrEmpty(d.sourceNode) && d.sourceNode != StateRuntime.ValueOut && d.sourceNode != StateRuntime.HighOut)
+                    return $"sortie d'état inconnue : {d.sourceNode}";
+            }
+            else if ((l.SourceResolver = FindResolver(d.source)) != null)
+            {
+                if (type != "normal") return "un sélecteur / combinateur ne transmet qu'une commande";
             }
             else
             {
@@ -435,15 +568,39 @@ namespace Creature.Brain
                 }
             }
 
-            // Couche motrice
-            if (d.target == MotorId)
+            // Couche motrice, ou sélecteur / combinateur (reçoivent des commandes)
+            l.TargetResolver = FindResolver(d.target);
+            if (d.target == MotorId || (l.TargetResolver != null && type == "normal"))
             {
-                l.IsMotor = true;
-                if (type != "normal") return "seul un câble normal peut aller à la couche motrice";
-                if (l.SourceNode == null || !l.SourceNode.Def.IsAction) return "la couche motrice reçoit une sortie de commande (nœud action)";
-                if (ChannelDef.Get(d.targetPort) == null) return $"canal moteur inconnu : {d.targetPort}";
-                if (l.SourceNode.Def.Channel != d.targetPort) return $"commande {l.SourceNode.Def.Channel} branchée sur le canal {d.targetPort}";
+                l.IsMotor = d.target == MotorId;
+                l.IsCommand = true;
+                string channel = l.IsMotor ? d.targetPort : l.TargetResolver.Data.channel;
+                if (type != "normal") return "seul un câble normal peut transmettre une commande";
+                string srcChannel = l.SourceResolver != null ? l.SourceResolver.Data.channel
+                    : l.SourceNode != null && l.SourceNode.Def.IsAction ? l.SourceNode.Def.Channel : null;
+                if (srcChannel == null) return "il faut une sortie de commande (nœud action, sélecteur ou combinateur)";
+                if (ChannelDef.Get(channel) == null) return $"canal moteur inconnu : {channel}";
+                if (srcChannel != channel) return $"commande {srcChannel} branchée sur le canal {channel}";
+                if (l.SourceResolver != null && l.SourceResolver == l.TargetResolver) return "un bloc ne peut pas se recevoir lui-même";
                 return null;
+            }
+            if (l.TargetResolver != null)
+            {
+                if (type != "inhibit" && type != "reset") return "un sélecteur / combinateur reçoit des commandes, une inhibition (sa sortie) ou un reset (sa mémoire)";
+                if (!IntensitySource(l)) return "il faut une source d'intensité";
+                return null;
+            }
+            l.TargetState = FindState(d.target);
+            if (l.TargetState != null)
+            {
+                if (!IntensitySource(l)) return "un état reçoit une intensité ou une valeur, pas une commande";
+                if (type == "excite" || type == "reset") return null;
+                if (type == "inhibit")
+                {
+                    if (d.targetNode != StateRuntime.ValueOut && d.targetNode != StateRuntime.HighOut) return "l'inhibition vise une sortie de l'état";
+                    return null;
+                }
+                return "un état reçoit des influences (↑), une inhibition de sortie ou un reset";
             }
 
             l.Target = Find(d.target);
@@ -467,13 +624,28 @@ namespace Creature.Brain
             if (type == "normal" && (l.TargetNode == null || !l.TargetNode.Def.IsPortIn || l.TargetInput >= 0))
                 return "un câble normal arrive sur un connecteur d'entrée du comportement";
             if (type == "reset" && l.TargetNode != null) return "un reset vise le comportement entier";
+            if (type == "excite")
+            {
+                if (l.TargetNode != null) return "une influence d'activation vise le comportement entier (sa pertinence)";
+                if (!IntensitySource(l)) return "une influence d'activation part d'une intensité ou d'une valeur";
+            }
             return null;
+        }
+
+        /// <summary>La source transporte-t-elle une intensité (pas une commande) ?</summary>
+        static bool IntensitySource(LinkRuntime l)
+        {
+            if (l.SourceResolver != null) return false;
+            if (l.SourceNode != null && l.SourceNode.Def.IsAction) return false;
+            return true;
         }
 
         public void ResetState(int seed)
         {
             ctx.Rng = new Rng(seed);
             foreach (var b in Behaviors) b.ResetState();
+            foreach (var st in States) InitValue(st);
+            foreach (var r in Resolvers) { r.ResetMemory(); r.Output = r.LastOutput = null; }
             foreach (var l in Links) { l.HoldTimer = 0f; l.Active = false; l.SourceValue = 0f; }
             Proposals.Clear();
             Commands.Clear();
@@ -481,46 +653,119 @@ namespace Creature.Brain
             Dominant = null;
         }
 
-        /// <summary>Un pas de pensée : perceptions -> comportements -> liens -> fusion -> commandes.</summary>
+        readonly List<ResolverRuntime> resolverOrder = new List<ResolverRuntime>();
+
+        /// <summary>Ordre des sélecteurs / combinateurs : ceux qui en alimentent d'autres d'abord (boucles : pas précédent).</summary>
+        void OrderResolvers()
+        {
+            resolverOrder.Clear();
+            var indeg = new Dictionary<ResolverRuntime, int>();
+            foreach (var r in Resolvers) indeg[r] = 0;
+            foreach (var l in Links)
+                if (l.IsCommand && l.Error == null && l.SourceResolver != null && l.TargetResolver != null) indeg[l.TargetResolver]++;
+            var ready = new Queue<ResolverRuntime>();
+            foreach (var r in Resolvers) if (indeg[r] == 0) ready.Enqueue(r);
+            var done = new HashSet<ResolverRuntime>();
+            while (ready.Count > 0)
+            {
+                var r = ready.Dequeue();
+                resolverOrder.Add(r); done.Add(r);
+                foreach (var l in Links)
+                    if (l.IsCommand && l.Error == null && l.SourceResolver == r && l.TargetResolver != null && !done.Contains(l.TargetResolver))
+                        if (--indeg[l.TargetResolver] == 0) ready.Enqueue(l.TargetResolver);
+            }
+            foreach (var r in Resolvers) if (!done.Contains(r)) resolverOrder.Add(r);
+        }
+
+        /// <summary>
+        /// Un pas de pensée : câbles -> états internes et pertinences -> comportements -> propositions
+        /// -> sélecteurs / combinateurs -> fusion par canal -> commandes.
+        /// </summary>
         public void Step(SignalBoard board, float dt, float time)
         {
             ctx.Board = board; ctx.Dt = dt; ctx.Time = time;
 
             foreach (var b in Behaviors) b.BeginStep();
+            foreach (var st in States) { st.ValueBlocked = st.HighBlocked = false; if (st.Var != null) st.Var.Influence = 0f; }
+            foreach (var r in Resolvers) { r.Blocked = BlockState.None; r.Inputs.Clear(); }
 
             // 1. Câbles : ils lisent l'état du pas précédent (comme des fils avec un petit délai),
-            //    ce qui rend le résultat indépendant de l'ordre des comportements.
+            //    ce qui rend le résultat indépendant de l'ordre des blocs.
             foreach (var l in Links) ApplyLink(l, dt);
 
-            // 2. Tous les comportements actifs pensent en parallèle.
+            // 2. États internes du cerveau : dynamique propre + influences reçues.
+            //    Les sensations liées au corps sont intégrées par le corps (au pas suivant, avec repas, effort...).
+            foreach (var st in States) if (!st.BoundToBody && st.Var != null) st.Var.Integrate(dt);
+
+            // 3. Pertinence des comportements (influences ↑), puis tous pensent en parallèle.
+            foreach (var b in Behaviors) if (b.Enabled) b.UpdatePertinence(dt);
             foreach (var b in Behaviors) if (b.Enabled) b.Evaluate(ctx);
 
-            // 3. Actions émises : seules les commandes câblées à la couche motrice l'atteignent.
+            // 4. Actions émises : seules les commandes câblées (couche motrice, sélecteur, combinateur) partent.
             Proposals.Clear();
             foreach (var b in Behaviors) { b.Activation = 0f; b.Contribution = 0f; }
-            var seen = new HashSet<NodeRuntime>();
+            var seen = new HashSet<(NodeRuntime, ResolverRuntime)>();
             foreach (var l in Links)
             {
-                if (!l.IsMotor) continue;
+                if (!l.IsCommand) continue;
                 l.Active = false;
                 l.SourceValue = l.SourceStrength = 0f;
-                if (l.Error != null) continue;
+                if (l.Error != null || l.SourceResolver != null) continue;
                 var b = l.Source;
                 var n = l.SourceNode;
                 if (!b.Enabled) continue;
                 l.SourceValue = l.SourceStrength = n.RawActivation;
-                if (n.RawActivation <= 0.001f || !seen.Add(n)) continue;
+                if (n.RawActivation <= 0.001f || !seen.Add((n, l.TargetResolver))) continue;
                 var block = b.Blocked != BlockState.None ? b.Blocked : n.OutputBlock;
-                Proposals.Add(new Proposal
+                var p = new Proposal
                 {
                     Behavior = b, Node = n, Link = l, Channel = n.Def.Channel, Weight = n.RawActivation,
-                    Values = (float[])n.ActionValues.Clone(), Blocked = block
-                });
+                    Values = (float[])n.ActionValues.Clone(), Blocked = block, To = l.TargetResolver
+                };
+                Proposals.Add(p);
+                if (l.TargetResolver != null) l.TargetResolver.Inputs.Add(p);
                 l.Active = block == BlockState.None;
                 if (block == BlockState.None) b.Activation = Math.Max(b.Activation, n.RawActivation);
             }
 
-            // 4. Fusion locale par canal
+            // 5. Sélecteurs et combinateurs, chacun sur son canal, avec ce qu'on lui a câblé.
+            foreach (var r in resolverOrder)
+            {
+                foreach (var l in Links)
+                {
+                    if (!l.IsCommand || l.Error != null || l.TargetResolver != r || l.SourceResolver == null) continue;
+                    var src = l.SourceResolver.Output;
+                    if (src == null) continue;
+                    var fw = Forward(src, l, r);
+                    Proposals.Add(fw);
+                    r.Inputs.Add(fw);
+                    l.Active = fw.Blocked == BlockState.None;
+                    l.SourceValue = l.SourceStrength = fw.Weight;
+                }
+                if (r.Error != null) { r.LastOutput = r.Output; r.Output = null; foreach (var p in r.Inputs) p.Rejected = true; continue; }
+                r.Resolve(ctx, ChannelDef.Get(r.Data.channel));
+            }
+            foreach (var l in Links)
+            {
+                if (!l.IsCommand || l.Error != null || l.SourceResolver == null || l.TargetResolver != null) continue;
+                var src = l.SourceResolver.Output;
+                if (src == null) continue;
+                var fw = Forward(src, l, null);
+                Proposals.Add(fw);
+                l.Active = fw.Blocked == BlockState.None;
+                l.SourceValue = l.SourceStrength = fw.Weight;
+            }
+
+            // Un câble vers un sélecteur / combinateur est « actif » si sa proposition est retenue.
+            foreach (var l in Links) if (l.IsCommand) l.Proposal = null;
+            foreach (var p in Proposals)
+            {
+                if (p.Link == null) continue;
+                p.Link.Proposal = p;
+                if (p.To != null) p.Link.Active = p.Blocked == BlockState.None && !p.Rejected;
+            }
+
+            // 6. Fusion locale par canal (couche motrice)
             Commands.Clear();
             var props = new List<Proposal>();
             var vecs = new List<float[]>();
@@ -528,7 +773,7 @@ namespace Creature.Brain
             {
                 props.Clear(); vecs.Clear();
                 foreach (var p in Proposals)
-                    if (p.Channel == ch.Name && p.Blocked == BlockState.None && p.Weight > 0.001f)
+                    if (p.To == null && p.Channel == ch.Name && p.Blocked == BlockState.None && p.Weight > 0.001f)
                     {
                         props.Add(p);
                         vecs.Add(ch.ToVec(p.Values));
@@ -540,12 +785,12 @@ namespace Creature.Brain
                     cmd.Active = true;
                     cmd.Values = ch.FromVec(combined);
                     cmd.Strength = strength;
-                    foreach (var p in props) p.Behavior.Contribution += p.Contribution * ch.DominanceWeight;
+                    foreach (var p in props) Credit(p, p.Contribution * ch.DominanceWeight, 0);
                 }
                 Commands[ch.Name] = cmd;
             }
 
-            // 5. États pour la visualisation, comportement dominant et contributeurs
+            // 7. États pour la visualisation, comportement dominant et contributeurs
             Dominant = null;
             Contributors.Clear();
             foreach (var b in Behaviors)
@@ -559,29 +804,55 @@ namespace Creature.Brain
             }
             Contributors.Sort((x, y) => y.Contribution.CompareTo(x.Contribution));
 
-            // 6. Ce que les câbles liront au pas suivant
+            // 8. Ce que les câbles liront au pas suivant
             foreach (var b in Behaviors)
                 b.ExportedActivation = b.Enabled && !b.ActivationBlocked ? b.RawActivation : 0f;
+            foreach (var st in States)
+            {
+                st.Exported = st.ValueBlocked ? 0f : st.Value;
+                st.ExportedHigh = st.HighBlocked ? 0f : (st.High ? 1f : 0f);
+            }
+        }
+
+        /// <summary>Copie d'une proposition de sélecteur / combinateur, portée par un câble vers sa cible.</summary>
+        static Proposal Forward(Proposal src, LinkRuntime l, ResolverRuntime to)
+        {
+            var p = new Proposal
+            {
+                Behavior = src.Behavior, Node = src.Node, Link = l, Channel = src.Channel, Weight = src.Weight,
+                Values = (float[])src.Values.Clone(), Blocked = src.Blocked, FromResolver = l.SourceResolver, To = to
+            };
+            p.Origins.Add((src, 1f));
+            return p;
+        }
+
+        /// <summary>Répartit la part d'une commande finale entre les comportements d'origine (à travers sélecteurs et combinateurs).</summary>
+        static void Credit(Proposal p, float amount, int depth)
+        {
+            if (p.Origins.Count == 0 || depth > 16) { if (p.Behavior != null) p.Behavior.Contribution += amount; return; }
+            foreach (var os in p.Origins) Credit(os.p, amount * os.share, depth + 1);
         }
 
         BehaviorState ComputeState(BehaviorRuntime b)
         {
             if (!b.Enabled) return BehaviorState.Disabled;
+            if (b.Unmotivated) return BehaviorState.Unmotivated;
             if (b.RawActivation < 0.02f) return BehaviorState.Inactive;
             if (b.Contribution > 0.05f) return BehaviorState.Contributing;
             if (b.Blocked == BlockState.Suppressed) return BehaviorState.Suppressed;
             if (b.Blocked == BlockState.Inhibited) return BehaviorState.Inhibited;
-            bool anyFree = false, anySuppressed = false, any = false;
+            bool anyFree = false, anySuppressed = false, any = false, anyKept = false;
             foreach (var p in Proposals)
             {
-                if (p.Behavior != b) continue;
+                if (p.Behavior != b || p.FromResolver != null) continue;
                 any = true;
-                if (p.Blocked == BlockState.None) anyFree = true;
+                if (p.Blocked == BlockState.None) { anyFree = true; if (!p.Rejected) anyKept = true; }
                 else if (p.Blocked == BlockState.Suppressed) anySuppressed = true;
             }
             if (!any) return BehaviorState.Active; // agit seulement par ses sorties vers d'autres comportements
             if (!anyFree && anySuppressed) return BehaviorState.Suppressed;
             if (!anyFree) return BehaviorState.Inhibited;
+            if (!anyKept) return BehaviorState.NotSelected;
             return BehaviorState.Active;
         }
 
@@ -589,6 +860,11 @@ namespace Creature.Brain
         void ReadSource(LinkRuntime l, out float v, out float s)
         {
             if (l.IsPerception) { v = ctx.Board != null ? ctx.Board.Get(l.Data.sourceNode) : 0f; s = 1f; return; }
+            if (l.SourceState != null)
+            {
+                v = s = l.Data.sourceNode == StateRuntime.HighOut ? l.SourceState.ExportedHigh : l.SourceState.Exported;
+                return;
+            }
             var n = l.SourceNode;
             if (n == null) { v = s = l.Source.ExportedActivation; return; }
             if (n.Def.IsAction) { v = s = n.RawActivation; return; }
@@ -599,9 +875,11 @@ namespace Creature.Brain
 
         void ApplyLink(LinkRuntime l, float dt)
         {
-            if (l.IsMotor) return; // traité avec les propositions
+            if (l.IsCommand) return; // traité avec les propositions
             l.Active = false;
-            bool on = l.Error == null && (l.IsPerception || l.Source.Enabled) && l.Target.Enabled;
+            bool srcOn = l.IsPerception || l.SourceState != null || (l.Source != null && l.Source.Enabled);
+            bool tgtOn = l.TargetState != null || l.TargetResolver != null || (l.Target != null && l.Target.Enabled);
+            bool on = l.Error == null && srcOn && tgtOn;
             if (!on) { l.SourceValue = l.SourceStrength = 0f; l.HoldTimer = 0f; l.Above = false; return; }
             ReadSource(l, out float v, out float s);
             l.SourceValue = v;
@@ -610,6 +888,15 @@ namespace Creature.Brain
 
             switch (d.type)
             {
+                case "excite":
+                {
+                    // Influence graduelle : s'ajoute, ne bloque ni ne remplace rien.
+                    float amount = d.gain * v;
+                    l.Active = Math.Abs(amount) > 0.001f;
+                    if (l.TargetState != null) { if (l.TargetState.Var != null) l.TargetState.Var.Influence += amount; }
+                    else l.Target.ExciteSum += amount;
+                    return;
+                }
                 case "modulate":
                 {
                     float factor = Math.Max(0f, 1f + d.gain * v);
@@ -634,8 +921,9 @@ namespace Creature.Brain
                     bool above = s > d.threshold;
                     if (above && !l.Above)
                     {
-                        l.Target.ResetInternal();
-                        l.Target.LastReset = ctx.Time;
+                        if (l.TargetState != null) { InitValue(l.TargetState); l.TargetState.LastReset = ctx.Time; }
+                        else if (l.TargetResolver != null) { l.TargetResolver.ResetMemory(); l.TargetResolver.LastReset = ctx.Time; }
+                        else { l.Target.ResetInternal(); l.Target.LastReset = ctx.Time; }
                         l.LastFire = ctx.Time;
                     }
                     l.Above = above;
@@ -652,7 +940,9 @@ namespace Creature.Brain
 
             if (d.type == "inhibit")
             {
-                if (l.TargetsActivation) l.Target.ActivationBlocked = true;
+                if (l.TargetState != null) { if (d.targetNode == StateRuntime.HighOut) l.TargetState.HighBlocked = true; else l.TargetState.ValueBlocked = true; }
+                else if (l.TargetResolver != null) l.TargetResolver.Blocked = BlockState.Inhibited;
+                else if (l.TargetsActivation) l.Target.ActivationBlocked = true;
                 else if (l.TargetNode == null) { if (l.Target.Blocked == BlockState.None) l.Target.Blocked = BlockState.Inhibited; }
                 else if (l.TargetInput < 0) l.TargetNode.OutputBlock = BlockState.Inhibited;
                 else l.TargetNode.InputBlock[l.TargetInput] = BlockState.Inhibited;

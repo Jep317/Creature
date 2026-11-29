@@ -261,6 +261,8 @@ namespace Creature.UI
                 case BehaviorState.Contributing: return "agit";
                 case BehaviorState.Inhibited: return "inhibé";
                 case BehaviorState.Suppressed: return "supprimé";
+                case BehaviorState.NotSelected: return "propose, non retenu";
+                case BehaviorState.Unmotivated: return "peu motivé (sous son seuil)";
             }
             return "";
         }

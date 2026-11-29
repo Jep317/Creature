@@ -3,33 +3,74 @@ using UnityEngine;
 
 namespace Creature.Simulation
 {
-    /// <summary>États internes de la créature (faim, douleur, fatigue). Évoluent avec le temps et le corps.</summary>
+    /// <summary>
+    /// États physiologiques de l'individu (faim, fatigue, douleur, soif). Évoluent avec le temps et le corps.
+    /// Ce sont des StateVariable : un bloc Sensation du cerveau s'y branche directement (même valeur, mêmes réglages),
+    /// et les influences que le cerveau lui envoie (câbles ↑) s'ajoutent à leur évolution.
+    /// Sans bloc, rien ne change par rapport à avant.
+    /// </summary>
     public sealed class InternalState
     {
-        public float Hunger;
-        public float Pain;
-        public float Fatigue;
-        public float HungerRate = 0.02f;    // par seconde
-        public float PainDecay = 0.6f;      // par seconde
-        public float FatigueRate = 0.03f;   // par seconde, en marchant à pleine vitesse
-        public float RestRate = 0.08f;      // par seconde, à l'arrêt
+        public readonly StateVariable HungerVar = StateLibrary.Get("faim").NewVariable();
+        public readonly StateVariable FatigueVar = StateLibrary.Get("fatigue").NewVariable();
+        public readonly StateVariable PainVar = StateLibrary.Get("douleur").NewVariable();
+        public readonly StateVariable ThirstVar = StateLibrary.Get("soif").NewVariable();
 
+        public float Hunger { get => HungerVar.Value; set => HungerVar.Value = value; }
+        public float Pain { get => PainVar.Value; set => PainVar.Value = value; }
+        public float Fatigue { get => FatigueVar.Value; set => FatigueVar.Value = value; }
+        public float Thirst { get => ThirstVar.Value; set => ThirstVar.Value = value; }
+
+        /// <summary>Variable du corps pour un bloc Sensation (null si le corps ne l'a pas).</summary>
+        public StateVariable Variable(string kind)
+        {
+            switch (kind)
+            {
+                case "faim": return HungerVar;
+                case "fatigue": return FatigueVar;
+                case "douleur": return PainVar;
+                case "soif": return ThirstVar;
+            }
+            return null;
+        }
+
+        /// <summary>Caractéristiques par défaut de l'individu, valeurs initiales.</summary>
         public void Reset()
         {
-            Hunger = 0.5f;
-            Pain = 0f;
-            Fatigue = 0.1f;
+            foreach (var v in new[] { HungerVar, FatigueVar, PainVar, ThirstVar })
+            {
+                var d = StateLibrary.Get(v.Kind);
+                v.CopyParams(d.NewData(v.Kind));
+                v.Value = d.Initial;
+                v.Influence = v.Trend = 0f;
+            }
         }
 
         /// <summary>speed01 : vitesse de marche rapportée à la vitesse maximale (0 = immobile).</summary>
         public void Update(float dt, bool touchingDanger, float speed01)
         {
-            Hunger = Mathf.Clamp01(Hunger + HungerRate * dt);
-            if (touchingDanger) Pain = 1f;
-            else Pain = Mathf.Max(0f, Pain - PainDecay * dt);
+            // Faim : augmente avec le temps (les repas la font baisser : couche motrice).
+            Step(HungerVar, dt, () => HungerVar.Value += HungerVar.Rate * dt);
+            // Douleur : au maximum au contact d'un danger, sinon redescend.
+            Step(PainVar, dt, () => { if (touchingDanger) PainVar.Value = PainVar.Max; else PainVar.Relax(dt); });
+            // Fatigue : augmente avec l'effort, diminue au repos.
             float effort = Mathf.Clamp01(Mathf.Abs(speed01));
-            if (effort > 0.08f) Fatigue = Mathf.Clamp01(Fatigue + FatigueRate * effort * dt);
-            else Fatigue = Mathf.Max(0f, Fatigue - RestRate * dt);
+            Step(FatigueVar, dt, () =>
+            {
+                if (effort > 0.08f) FatigueVar.Value += FatigueVar.Rate * effort * dt;
+                else FatigueVar.Relax(dt);
+            });
+            // Soif : augmente avec le temps (pas encore d'eau dans l'arène).
+            Step(ThirstVar, dt, () => ThirstVar.Value += ThirstVar.Rate * dt);
+        }
+
+        static void Step(StateVariable v, float dt, System.Action body)
+        {
+            float before = v.Value;
+            body();
+            v.Value += v.Sensitivity * v.Influence * dt;   // influences envoyées par le cerveau au pas précédent
+            v.Clamp();
+            v.Trend = dt > 0f ? (v.Value - before) / dt : 0f;
         }
     }
 
@@ -93,7 +134,7 @@ namespace Creature.Simulation
             l.Add("obstacle.gauche"); l.Add("obstacle.centre"); l.Add("obstacle.droite");
             for (int k = 0; k < KindKey.Length; k++) l.Add("toucher." + KindKey[k]);
             l.Add("lieu.familiarite"); l.Add("lieu.inexplore.angle"); l.Add("lieu.inexplore.nouveaute");
-            l.Add("interne.faim"); l.Add("interne.douleur"); l.Add("interne.fatigue");
+            l.Add("interne.faim"); l.Add("interne.douleur"); l.Add("interne.fatigue"); l.Add("interne.soif");
             l.Add("corps.vitesse"); l.Add("corps.rotation"); l.Add("corps.pied.gauche"); l.Add("corps.pied.droit");
             return l;
         }
@@ -192,6 +233,7 @@ namespace Creature.Simulation
             board.Set("interne.faim", inner.Hunger);
             board.Set("interne.douleur", inner.Pain);
             board.Set("interne.fatigue", inner.Fatigue);
+            board.Set("interne.soif", inner.Thirst);
 
             // --- Proprioception ---
             board.Set("corps.vitesse", loco.MaxSpeed > 0f ? loco.ForwardSpeed / loco.MaxSpeed : 0f);

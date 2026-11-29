@@ -372,11 +372,87 @@ namespace Creature.UI
                               Small("Annuler", () => { confirmDelete = null; BuildInspector(); }));
                 }
             }
+            BuildBlockBank();
+        }
+
+        /// <summary>Banque des autres blocs : états internes, sélecteurs, combinateurs. Rien n'est câblé à l'ajout.</summary>
+        void BuildBlockBank()
+        {
+            foreach (StateFamily fam in System.Enum.GetValues(typeof(StateFamily)))
+            {
+                Section(fam == StateFamily.Sensation ? "Sensations internes" : "États émotionnels");
+                Note(fam == StateFamily.Sensation
+                    ? "Informations sur l'état de l'organisme. Liées au corps : le bloc montre la valeur du corps, ses réglages sont ceux de l'individu, et ce qu'on lui envoie (↑) s'ajoute à son évolution."
+                    : "États internes qui évoluent avec le temps. Ils ne décident rien : ils reçoivent des influences (↑) et en transmettent par leurs sorties.");
+                foreach (var def in StateLibrary.All)
+                {
+                    if (def.Family != fam) continue;
+                    var dd = def;
+                    bool present = false;
+                    if (sim.BrainData.states != null) foreach (var st in sim.BrainData.states) if (st != null && st.kind == def.Kind) present = true;
+                    var row = BankRow(def.Label + (present ? "  ✓" : ""), fam == StateFamily.Sensation ? new Color(0.92f, 0.58f, 0.30f) : new Color(0.86f, 0.48f, 0.78f));
+                    row.Add(Small("Ajouter", () =>
+                    {
+                        var d = GraphEditing.AddState(sim.BrainData, dd.Kind, out string err);
+                        if (d == null) { Show(err); return; }
+                        Show(dd.Label + " ajouté au cerveau, sans câble : relie-le depuis ses sorties.");
+                        sim.ApplyEdit(true);
+                    }));
+                    Note(def.Description + " " + def.Dynamics);
+                }
+            }
+            Section("Sélecteurs et combinateurs");
+            Note("Ils résolvent les propositions concurrentes d'un canal : on leur câble des commandes, ils en transmettent une (sélecteur) ou une fusion (combinateur). " +
+                 "Chaque canal peut avoir le sien : ce n'est pas un arbitre central. Sans eux, la règle du canal de la couche motrice s'applique comme avant.");
+            foreach (var ch in ChannelDef.All)
+            {
+                var c = ch;
+                var row = BankRow(ch.Label, new Color(0.55f, 0.64f, 0.86f));
+                row.Add(Small("Sélecteur", () => AddResolverBlock("selector", c.Name)));
+                var comb = Small("Combinateur", () => AddResolverBlock("combiner", c.Name));
+                comb.SetEnabled(ch.Combinable);
+                if (!ch.Combinable) comb.tooltip = "Ces commandes ne se fusionnent pas (manger / ne pas manger) : utiliser un sélecteur.";
+                row.Add(comb);
+            }
+        }
+
+        VisualElement BankRow(string label, Color color)
+        {
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.marginTop = 6;
+            row.style.paddingLeft = 6;
+            row.style.borderLeftWidth = 4;
+            row.style.borderLeftColor = color;
+            var name = HudView.Text(label, 12, true);
+            name.style.flexGrow = 1;
+            name.style.whiteSpace = WhiteSpace.Normal;
+            row.Add(name);
+            inspector.Add(row);
+            return row;
+        }
+
+        void AddResolverBlock(string kind, string channel)
+        {
+            var d = GraphEditing.AddResolver(sim.BrainData, kind, channel, out string err);
+            if (d == null) { Show(err); return; }
+            Show((kind == "combiner" ? "Combinateur" : "Sélecteur") + " ajouté, sans câble : branche des commandes sur « Propositions », puis sa sortie vers la couche motrice.");
+            sim.ApplyEdit(true);
         }
 
         /// <summary>Retire un comportement du cerveau (il reste dans la banque), avec ses câbles.</summary>
         void RemoveBlock(string instance)
         {
+            if (sim.Brain.FindState(instance) != null || sim.Brain.FindResolver(instance) != null)
+            {
+                string name = sim.Brain.BlockName(instance);
+                int n = GraphEditing.RemoveBlock(sim.BrainData, instance);
+                selectedBlock = null;
+                Show(name + " retiré du cerveau" + (n > 0 ? $", avec {n} câble(s)" : "") + ". Il reste disponible dans la banque (+ Bloc).");
+                sim.ApplyEdit(true);
+                return;
+            }
             var b = sim.Brain.Find(instance);
             if (b == null) return;
             string label = b.Name;
@@ -604,7 +680,8 @@ namespace Creature.UI
                     if (cmd == null || !cmd.Active) continue;
                     var who = new List<string>();
                     foreach (var p in brain.Proposals)
-                        if (p.Channel == ch.Name && p.Blocked == BlockState.None) who.Add(p.Behavior.Name + " (" + Mathf.RoundToInt(p.Contribution * 100f) + " %)");
+                        if (p.To == null && p.Channel == ch.Name && p.Blocked == BlockState.None && p.Behavior != null)
+                            who.Add((p.FromResolver != null ? p.FromResolver.Name + " → " : "") + p.Behavior.Name + " (" + Mathf.RoundToInt(p.Contribution * 100f) + " %)");
                     sb.Append("• ").Append(ch.Label).Append(" = ").Append(CommandText(ch.Name, cmd))
                       .Append(". Vient de : ").Append(string.Join(" + ", who))
                       .Append(" [").Append(Combiners.Get(brain.RuleOf(ch.Name)).Label.ToLowerInvariant()).Append("]\n");
@@ -613,10 +690,10 @@ namespace Creature.UI
             }
             foreach (var l in brain.Links)
             {
-                if (!l.Active || l.Error != null || l.IsMotor) continue;
+                if (!l.Active || l.Error != null || l.IsCommand) continue;
                 if (only != null && l.Target != only && l.Source != only) continue;
-                string src = l.IsPerception ? l.Data.sourceNode : l.Source.Name + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode) : "");
-                string tgt = l.Target.Name + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation" : "");
+                string src = l.IsPerception ? l.Data.sourceNode : brain.BlockName(l.Data.source) + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode) : "");
+                string tgt = brain.BlockName(l.Data.target) + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation" : "");
                 switch (l.Data.type)
                 {
                     case "inhibit":
@@ -631,8 +708,15 @@ namespace Creature.UI
                         break;
                     }
                     case "reset":
-                        sb.Append("↺ ").Append(l.Target.Name).Append(" réinitialisé par ").Append(src).Append("\n");
+                        sb.Append("↺ ").Append(brain.BlockName(l.Data.target)).Append(" réinitialisé par ").Append(src).Append("\n");
                         break;
+                    case "excite":
+                    {
+                        float a = l.Data.gain * l.SourceValue;
+                        sb.Append("↑ ").Append(src).Append(a >= 0f ? " favorise " : " défavorise ").Append(tgt).Append(" (").Append(a >= 0f ? "+" : "−").Append(F(Mathf.Abs(a)))
+                          .Append(l.TargetState != null ? " par seconde" : " de pertinence").Append(")\n");
+                        break;
+                    }
                     case "normal":
                         if (only != null) sb.Append("→ ").Append(src).Append(" envoie ").Append(F(l.SourceValue)).Append(" à ").Append(tgt).Append("\n");
                         break;
@@ -641,6 +725,17 @@ namespace Creature.UI
                         break;
                 }
             }
+            if (only == null)
+                foreach (var r in brain.Resolvers)
+                {
+                    if (r.Inputs.Count == 0) continue;
+                    var kept = new List<string>();
+                    var lost = new List<string>();
+                    foreach (var p in r.Inputs) (p.Rejected || p.Blocked != BlockState.None ? lost : kept).Add(p.Behavior != null ? p.Behavior.Name : "?");
+                    sb.Append(r.IsSelector ? "◇ " : "◈ ").Append(r.Name).Append(" [").Append(ResolverModes.Label(r.Data.kind, r.Data.mode).ToLowerInvariant()).Append("] : ")
+                      .Append(kept.Count > 0 ? (r.IsSelector ? "retient " : "fusionne ") + string.Join(" + ", kept) : "rien de retenu")
+                      .Append(lost.Count > 0 ? " · non retenu : " + string.Join(", ", lost) : "").Append(r.Blocked != BlockState.None ? " · sortie inhibée" : "").Append("\n");
+                }
             if (only == null)
             {
                 sb.Append("\nEn parallèle : ");
@@ -672,6 +767,10 @@ namespace Creature.UI
                 ButtonRow(Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
                 return;
             }
+            var stBlock = sim.Brain.FindState(id);
+            if (stBlock != null) { BuildStateInspector(stBlock); return; }
+            var rsBlock = sim.Brain.FindResolver(id);
+            if (rsBlock != null) { BuildResolverInspector(rsBlock); return; }
             var b = sim.Brain.Find(id);
             if (b == null) { selectedBlock = null; BuildCompositionInspector(); return; }
             Title(b.Name);
@@ -705,6 +804,34 @@ namespace Creature.UI
             var en = new Toggle { value = b.Ref.enabled };
             en.RegisterValueChangedCallback(e => { b.Ref.enabled = e.newValue; sim.NotifyBrainChanged(); });
             Row("Activé", en);
+
+            Section("Activation, exécution, expression");
+            var aee = Note("");
+            inspectorUpdaters.Add(() =>
+            {
+                string exec = !b.Enabled ? "désactivé (ne tourne pas)" : "tourne (traite ses entrées)";
+                string act = b.Influenced ? "pertinence " + F(b.Pertinence) + " (visée " + F(b.PertinenceTarget) + ")" : "pertinence 1 (aucune influence ↑)";
+                int sent = 0, kept = 0, blocked = 0;
+                foreach (var p in sim.Brain.Proposals)
+                {
+                    if (p.Behavior != b || p.FromResolver != null) continue;
+                    sent++;
+                    if (p.Blocked != BlockState.None) blocked++;
+                    else if (!p.Rejected) kept++;
+                }
+                string expr = b.Unmotivated ? "rien (pertinence sous le seuil " + F(b.Ref.activationThreshold) + ")"
+                    : sent == 0 ? "aucune commande proposée"
+                    : kept + " transmise(s)" + (blocked > 0 ? ", " + blocked + " inhibée(s)" : "") + (sent - kept - blocked > 0 ? ", " + (sent - kept - blocked) + " non retenue(s)" : "");
+                aee.text = "Exécution : " + exec + "\nActivation : " + act + "\nExpression : " + expr;
+                aee.style.color = HudView.TextColor;
+            });
+            Note("Pertinence = niveau d'activation graduel. Sans câble ↑ vers ce comportement, elle vaut 1 et rien ne change. " +
+                 "Avec des câbles ↑ : pertinence visée = base + somme (gain × valeur reçue), bornée entre 0 et 1, rejointe en « inertie » secondes. " +
+                 "Elle multiplie ses propositions ; sous le seuil, il continue de tourner mais n'exprime aucune commande.");
+            var bref = b.Ref;
+            Row("Base", HudView.NumberField(bref.activationBase, v => bref.activationBase = Mathf.Clamp01(v)));
+            Row("Seuil", HudView.NumberField(bref.activationThreshold, v => bref.activationThreshold = Mathf.Clamp01(v)));
+            Row("Inertie (s)", HudView.NumberField(bref.activationInertia, v => bref.activationInertia = Mathf.Max(0f, v)));
 
             Section("Connecteurs");
             foreach (var n in b.Nodes)
@@ -740,9 +867,12 @@ namespace Creature.UI
         {
             var d = l.Data;
             string sym = CableSymbol(KindOf(l)) ?? "→";
-            string src = l.IsPerception ? d.sourceNode : (l.Source != null ? l.Source.Name : d.source) + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode) : "");
+            string src = l.IsPerception ? d.sourceNode : sim.Brain.BlockName(d.source) + (l.SourceNode != null ? " · " + NodeTitle(l.SourceNode)
+                : l.SourceState != null && d.sourceNode == StateRuntime.HighOut ? " · Élevé" : "");
             string tgt = l.IsMotor ? "Couche motrice · " + d.targetPort
-                : (l.Target != null ? l.Target.Name : d.target) + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation" : "");
+                : sim.Brain.BlockName(d.target) + (l.TargetNode != null ? " · " + NodeTitle(l.TargetNode) : l.TargetsActivation ? " · Activation"
+                : l.TargetState != null && d.type == "inhibit" ? (d.targetNode == StateRuntime.HighOut ? " · Élevé" : " · Valeur")
+                : d.type == "excite" && l.Target != null ? " · pertinence" : "");
             return sym + "  " + src + "  →  " + tgt + (l.Error != null ? "  (erreur)" : "");
         }
 
@@ -772,12 +902,19 @@ namespace Creature.UI
                 case "suppress": Note("Tant que l'intensité de la source dépasse le seuil (plus le maintien), sa valeur remplace celle de l'entrée visée. Le comportement continue de tourner avec cette valeur."); break;
                 case "reset": Note("Quand l'intensité de la source franchit le seuil vers le haut, l'état interne du comportement visé est remis à zéro."); break;
                 case "modulate": Note("Multiplie la cible par (1 + gain × source), sans la bloquer. Gain négatif : la source l'affaiblit."); break;
+                case "excite":
+                    Note(lr.TargetState != null
+                        ? "Influence graduelle : gain × valeur de la source s'ajoute chaque seconde à l'état (multiplié par sa sensibilité). Gain négatif : le fait baisser. Ne bloque ni ne remplace rien."
+                        : "Influence graduelle (activation) : gain × valeur de la source s'ajoute à la pertinence du comportement. Gain négatif : la diminue. Ne bloque ni ne remplace rien : ce n'est ni une inhibition ni une suppression.");
+                    break;
             }
+            if (kind == "motor" && lr.TargetResolver != null) Note("Cette commande est une proposition pour " + lr.TargetResolver.Name + ", qui décide si elle passe.");
 
             // Le type peut changer quand la prise d'arrivée accepte plusieurs mécanismes.
             var types = new List<string>();
             if (lr.TargetNode != null && lr.TargetNode.Def.IsPortIn && string.IsNullOrEmpty(d.targetPort)) { types.Add("normal"); types.Add("suppress"); }
-            else if (!lr.IsMotor && lr.TargetNode == null && !lr.TargetsActivation) { types.Add("reset"); types.Add("modulate"); types.Add("inhibit"); }
+            else if (lr.TargetState != null && (d.type == "excite" || d.type == "reset")) { types.Add("excite"); types.Add("reset"); }
+            else if (!lr.IsCommand && lr.TargetNode == null && !lr.TargetsActivation && lr.Target != null) { types.Add("reset"); types.Add("modulate"); types.Add("inhibit"); types.Add("excite"); }
             else if (lr.TargetsActivation) { types.Add("inhibit"); types.Add("modulate"); }
             if (types.Count > 1 && types.Contains(d.type))
             {
@@ -793,7 +930,7 @@ namespace Creature.UI
                 }));
             }
 
-            if (kind == "modulate") Row("Gain", HudView.NumberField(d.gain, v => d.gain = v));
+            if (kind == "modulate" || kind == "excite") Row("Gain", HudView.NumberField(d.gain, v => d.gain = v));
             if (kind == "inhibit" || kind == "suppress" || kind == "reset") Row("Seuil", HudView.NumberField(d.threshold, v => d.threshold = v));
             if (kind == "inhibit" || kind == "suppress") Row("Maintien (s)", HudView.NumberField(d.hold, v => d.hold = Mathf.Max(0f, v)));
 

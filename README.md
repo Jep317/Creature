@@ -24,7 +24,7 @@ cerveau et en quittant) dans `Sauvegardes/Cerveaux/<id>.json` ; `_actif.txt` not
 utilisé. « Enregistrer comme modèle » (panneau de droite de la vue générale) ajoute le cerveau
 aux modèles proposés.
 
-Construire un cerveau sur mesure : dans l'onglet Cerveau de la vue générale, « + Comportement »
+Construire un cerveau sur mesure : dans l'onglet Cerveau de la vue générale, « + Bloc »
 (barre du haut de la fenêtre) ouvre la banque de comportements ; « Ajouter » place un bloc.
 Pour retirer un comportement du cerveau : clic sur son bloc puis Suppr (ou « Retirer du cerveau »
 dans l'inspecteur) ; il reste dans la banque. Suppr sur un câble sélectionné le supprime.
@@ -95,3 +95,35 @@ pendant la simulation, sans redémarrer.
 
 Les opérations d'édition (`Scripts/Brain/GraphEditing.cs`) ne modifient que les données ; le
 moteur est ensuite reconstruit en gardant l'état interne de ce qui n'a pas changé.
+
+## États internes, activation graduelle, sélecteurs et combinateurs
+
+Extension de l'architecture (rien n'est remplacé). Ces blocs sont dans la banque (« + Bloc »),
+mais **aucun cerveau, préréglage ou comportement fourni ne les utilise** : sans eux, tout
+fonctionne exactement comme avant.
+
+- **Sensations internes** (Faim, Fatigue, Douleur, Soif) et **états émotionnels** (Stress, Peur,
+  Colère, Joie, Curiosité, État libre) : blocs avec jauge (sur 100), sorties « Valeur » (graduelle)
+  et « Élevé » (au-dessus d'un seuil), entrée **↑** (influences), **↺** (reset), **−** (inhiber
+  une sortie). Dynamique par seconde de simulation : valeur + vitesse + sensibilité × influences,
+  puis retour vers le repos ; bornes min / max. Les sensations sont liées au corps : le bloc est la
+  faim du corps (repas, effort, blessure restent gérés par le corps), ses réglages sont ceux de
+  l'individu. La soif n'a pas encore d'eau dans l'arène.
+- **Activation graduelle (pertinence, Maes)** : câble **↑** vers le bandeau d'un comportement.
+  Sans câble ↑, pertinence = 1 (inchangé). Avec : pertinence visée = base + Σ (gain × valeur),
+  bornée à [0, 1], rejointe en « inertie » secondes ; elle multiplie les propositions du
+  comportement ; sous son seuil, il tourne mais n'exprime aucune commande (« peu motivé »).
+  Gain négatif = diminue. Les câbles ↑ peuvent partir d'une perception, d'un état ou d'un
+  comportement, et viser un comportement ou un état. Inhibition, suppression, reset et modulation
+  sont inchangés et restent distincts.
+- **Sélecteur** (un canal) : reçoit des commandes et en transmet une. Modes : poids maximal,
+  tirage selon les poids ; réglages : seuil, inertie (bonus à la proposition déjà retenue), durée
+  minimale d'une décision, part d'aléatoire (suit la graine : reset exact).
+- **Combinateur** (un canal combinable) : moyenne pondérée, somme, vote doux, direct. Refusé pour
+  « Manger », qui ne se fusionne pas.
+- Chaque canal peut avoir son sélecteur ou son combinateur, ou aucun (règle du canal de la couche
+  motrice, comme avant). Il n'y a pas d'arbitre central.
+- Visualisation : états d'un comportement « Non retenu » (propose mais un sélecteur ne le retient
+  pas) et « Peu motivé » ; barre bleue de pertinence ; propositions reçues par un sélecteur avec
+  ✓ / ✗ ; inspecteur « Activation, exécution, expression ».
+- Nœud « Pertinence du comportement » : le graphe interne peut lire sa propre pertinence.
