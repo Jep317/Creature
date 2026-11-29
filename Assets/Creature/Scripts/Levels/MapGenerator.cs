@@ -332,49 +332,74 @@ namespace Creature.Levels
         static List<ShapeDef> ComplexShape(ObstacleParams ob, Rng rng, int kind, out P2 deadEnd, out bool isDeadEnd)
         {
             var l = new List<ShapeDef>();
-            float open = ob.minPassage + 1.4f;   // distance minimale entre les axes des murs d'un creux
+            // distance minimale entre les axes de deux murs de rochers qui se font face (creux praticable)
+            float open = ob.minPassage + 2f;
             float S = Math.Max(ob.sizeMax, 3.5f);
             deadEnd = default;
             isDeadEnd = false;
             switch (kind)
             {
-                case 0: // L
+                case 0: // L, angle et longueurs irréguliers
                 {
-                    float a = rng.Range(2.5f, S), b = rng.Range(2.5f, S);
-                    l.Add(Seg(-a / 2, -b / 2, a / 2, -b / 2));
-                    l.Add(Seg(-a / 2, -b / 2, -a / 2, b / 2));
+                    float a = rng.Range(2.5f, S * 1.2f), b = rng.Range(2.5f, S * 1.2f);
+                    double ang = (rng.Range(70f, 110f)) * Math.PI / 180.0;
+                    var o = new P2(-a / 3, -b / 3);
+                    l.Add(Seg(o.X, o.Z, o.X + a, o.Z));
+                    l.Add(Seg(o.X, o.Z, o.X + (float)Math.Cos(ang) * b, o.Z + (float)Math.Sin(ang) * b));
                     break;
                 }
-                case 1: // U
-                case 2: // C
+                case 1: // U irrégulier : fond coudé, bras de longueurs différentes, évasés vers l'extérieur
+                case 2: // C : U avec des rebords inégaux
                 {
-                    float w = rng.Range(open, Math.Max(open + 0.1f, S * 0.8f)), d = rng.Range(3f, Math.Max(3.1f, S));
-                    l.Add(Seg(-w / 2, -d / 2, w / 2, -d / 2));
-                    l.Add(Seg(-w / 2, -d / 2, -w / 2, d / 2));
-                    l.Add(Seg(w / 2, -d / 2, w / 2, d / 2));
-                    if (kind == 2 && w > open + 1.2f)
+                    float w = rng.Range(open, Math.Max(open + 0.1f, S * 0.9f)), d = rng.Range(3.5f, Math.Max(3.6f, S * 1.2f));
+                    float bend = rng.Range(0f, 0.8f);
+                    var bl = new P2(-w / 2, -d / 2);
+                    var br = new P2(w / 2, -d / 2);
+                    var bm = new P2(rng.Range(-w / 4, w / 4), -d / 2 - bend);
+                    l.Add(Seg(bl.X, bl.Z, bm.X, bm.Z));
+                    l.Add(Seg(bm.X, bm.Z, br.X, br.Z));
+                    float d1 = d * rng.Range(0.75f, 1.15f), d2 = d * rng.Range(0.75f, 1.15f);
+                    float s1 = (float)Math.Sin(rng.Range(0f, 14f) * Math.PI / 180.0), s2 = (float)Math.Sin(rng.Range(0f, 14f) * Math.PI / 180.0);
+                    var tl = new P2(bl.X - s1 * d1, bl.Z + d1);
+                    var tr = new P2(br.X + s2 * d2, br.Z + d2);
+                    l.Add(Seg(bl.X, bl.Z, tl.X, tl.Z));
+                    l.Add(Seg(br.X, br.Z, tr.X, tr.Z));
+                    float mouth = tr.X - tl.X;
+                    if (kind == 2 && mouth > open + 1f)
                     {
-                        float lip = Math.Min(0.6f, (w - open) / 2f);
-                        l.Add(Seg(-w / 2, d / 2, -w / 2 + lip, d / 2));
-                        l.Add(Seg(w / 2, d / 2, w / 2 - lip, d / 2));
+                        float room = (mouth - open) / 2f;
+                        float lipL = rng.Range(0.3f, 1f) * room, lipR = rng.Range(0.3f, 1f) * room;
+                        l.Add(Seg(tl.X, tl.Z, tl.X + lipL, tl.Z + rng.Range(-0.3f, 0.3f)));
+                        l.Add(Seg(tr.X, tr.Z, tr.X - lipR, tr.Z + rng.Range(-0.3f, 0.3f)));
                     }
-                    deadEnd = new P2(0f, -d / 2 + 1.2f);
-                    isDeadEnd = d >= 3f;
+                    deadEnd = new P2(bm.X * 0.5f, -d / 2 + 1.2f);
+                    isDeadEnd = Math.Min(d1, d2) >= 3f;
                     break;
                 }
-                case 3: // peigne : une base et trois dents, creux entre les dents
+                case 3: // peigne : base irrégulière, 3 ou 4 dents de longueurs, d'écarts et d'angles variés
                 {
-                    int teeth = 3;
-                    float gap = rng.Range(open, open + 1f), d = rng.Range(2.5f, Math.Max(2.6f, S));
-                    float w = gap * (teeth - 1);
-                    l.Add(Seg(-w / 2, -d / 2, w / 2, -d / 2));
+                    int teeth = 3 + (rng.Next() < 0.4f ? 1 : 0);
+                    var xs = new float[teeth];
+                    float x = 0f;
                     for (int t = 0; t < teeth; t++)
                     {
-                        float x = -w / 2 + t * gap;
-                        l.Add(Seg(x, -d / 2, x, d / 2));
+                        if (t > 0) x += rng.Range(open + 1.2f, open + 2.4f);
+                        xs[t] = x;
                     }
-                    deadEnd = new P2(-w / 2 + gap / 2, -d / 2 + 1.2f);
-                    isDeadEnd = d >= 3f;
+                    float d = rng.Range(3f, Math.Max(3.1f, S * 1.1f));
+                    float x0 = -x / 2;
+                    for (int t = 0; t + 1 < teeth; t++)
+                        l.Add(Seg(x0 + xs[t], -d / 2 + rng.Range(-0.3f, 0.3f) * (t == 0 ? 0f : 1f), x0 + xs[t + 1], -d / 2));
+                    float minDepth = float.MaxValue;
+                    for (int t = 0; t < teeth; t++)
+                    {
+                        float len = d * rng.Range(0.6f, 1.2f);
+                        float tilt = (float)Math.Sin(rng.Range(-5f, 5f) * Math.PI / 180.0);
+                        l.Add(Seg(x0 + xs[t], -d / 2, x0 + xs[t] + tilt * len, -d / 2 + len));
+                        minDepth = Math.Min(minDepth, len);
+                    }
+                    deadEnd = new P2(x0 + (xs[0] + xs[1]) / 2, -d / 2 + 1.2f);
+                    isDeadEnd = minDepth >= 3f;
                     break;
                 }
                 case 4: // long couloir droit en impasse
@@ -431,7 +456,50 @@ namespace Creature.Levels
                     break;
                 }
             }
-            return l;
+            return Rockify(l, rng);
+        }
+
+        public const float RockWallHalf = 0.55f;   // demi-épaisseur maximale d'un mur de rochers
+
+        /// <summary>
+        /// Remplace chaque segment de mur par une chaîne de rochers qui se chevauchent (aucun trou), d'épaisseur
+        /// et de hauteur irrégulières. Chaque rocher est un polygone convexe : la grille et les collisions restent exactes.
+        /// </summary>
+        static List<ShapeDef> Rockify(List<ShapeDef> segs, Rng rng)
+        {
+            var rocks = new List<ShapeDef>();
+            foreach (var sg in segs)
+            {
+                double yaw = sg.Yaw * Math.PI / 180.0;
+                float dx = (float)Math.Sin(yaw), dz = (float)Math.Cos(yaw);   // axe du segment (z local du pavé)
+                float half = Math.Max(0.1f, (sg.SZ - WallThickness) / 2f);
+                float ax = sg.CX - dx * half, az = sg.CZ - dz * half;
+                float len = 2f * half;
+                float step = rng.Range(0.75f, 0.95f);
+                int n = Math.Max(1, (int)Math.Ceiling(len / step)) + 1;
+                for (int i = 0; i < n; i++)
+                {
+                    float t = n == 1 ? 0.5f : i / (float)(n - 1);
+                    float along = rng.Range(0.65f, 0.85f);          // demi-longueur du rocher le long du mur (chevauchement)
+                    float across = rng.Range(0.32f, RockWallHalf);  // demi-épaisseur
+                    float cx = ax + dx * len * t, cz = az + dz * len * t;
+                    int m = 7 + (int)(rng.Next() * 3f);
+                    var pts = new List<P2>();
+                    for (int k = 0; k < m; k++)
+                    {
+                        double a = k * 2.0 * Math.PI / m + rng.Range(-0.25f, 0.25f);
+                        float rr = rng.Range(0.8f, 1f);
+                        pts.Add(new P2((float)Math.Cos(a) * across * rr, (float)Math.Sin(a) * along * rr));
+                    }
+                    var hull = ConvexHull(pts);
+                    var r = new ShapeDef { Kind = ShapeKind.Prism, Rock = true, RockSeed = (int)(rng.NextUInt() & 0x7fffffff),
+                        CX = cx, CZ = cz, Yaw = sg.Yaw + rng.Range(-12f, 12f), Height = rng.Range(1.3f, 2f),
+                        PX = new float[hull.Count], PZ = new float[hull.Count] };
+                    for (int k = 0; k < hull.Count; k++) { r.PX[k] = hull[k].X; r.PZ[k] = hull[k].Z; }
+                    rocks.Add(r);
+                }
+            }
+            return rocks;
         }
 
         /// <summary>
