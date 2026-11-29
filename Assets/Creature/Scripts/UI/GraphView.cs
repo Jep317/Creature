@@ -281,6 +281,7 @@ namespace Creature.UI
             // Clic dans le vide : annule une liaison en cours et désélectionne.
             bool changed = selectedNode != null || selectedLink != null || selectedBlock != null || pendingFrom != null;
             selectedBlock = null;
+            sockSelected = false;
             if (pendingFrom != null) Show("Liaison annulée.");
             selectedNode = null;
             selectedLink = null;

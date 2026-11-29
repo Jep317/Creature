@@ -41,6 +41,48 @@ namespace Creature.UI
 
         string selectedBlock;   // bloc sélectionné dans la vue générale
 
+        // Connecteur sélectionné (clic sur un rond de prise) : seuls ses câbles sont mis en évidence.
+        bool sockSelected;
+        string selSockBlock, selSockNode;
+        GraphEditing.TargetKind selSockKind;
+        bool selSockOut;
+        Vector2 sockDownPos;
+
+        bool SockActive => sockSelected && selectedLink == null && selectedBlock == selSockBlock;
+        bool AnySelection => selectedBlock != null || selectedLink != null;
+
+        bool IsSelectedSock(Sock s) => SockActive && s.Block.Id == selSockBlock && s.Node == selSockNode && s.IsOutput == selSockOut && (s.IsOutput || s.Kind == selSockKind);
+
+        /// <summary>Clic sur une prise : met en évidence les seuls câbles branchés dessus (le bloc reste dans l'inspecteur).</summary>
+        void SelectSocket(Sock s)
+        {
+            sockSelected = true;
+            selSockBlock = s.Block.Id; selSockNode = s.Node; selSockKind = s.Kind; selSockOut = s.IsOutput;
+            selectedLink = null;
+            selectedBlock = s.Block.Id;
+            showBank = false;
+            int n = 0;
+            foreach (var c in ovCables) if (OnSelectedSock(c)) n++;
+            Show(n == 0 ? "Aucun câble sur ce connecteur." : n + (n > 1 ? " câbles branchés" : " câble branché") + " sur ce connecteur. Clic dans le vide : tout réafficher.");
+            BuildInspector();
+        }
+
+        /// <summary>Ce câble est-il branché sur la prise sélectionnée ?</summary>
+        bool OnSelectedSock(OvCable c)
+        {
+            if (selSockOut) return c.From.Id == selSockBlock && c.FromKey == selSockNode;
+            if (c.To.Id != selSockBlock) return false;
+            switch (selSockKind)
+            {
+                case GraphEditing.TargetKind.Reset: return c.ToHeader && c.Kind != "excite";
+                case GraphEditing.TargetKind.Excite: return c.ToHeader && c.Kind == "excite";
+                case GraphEditing.TargetKind.InhibitOutput: return !c.ToHeader && c.ToKey == selSockNode && c.Kind == "inhibit";
+                case GraphEditing.TargetKind.SuppressInput: return !c.ToHeader && c.ToKey == selSockNode && c.ToSuppress;
+                case GraphEditing.TargetKind.Input: return !c.ToHeader && c.ToKey == selSockNode && !c.ToSuppress && c.Kind != "inhibit";
+                default: return !c.ToHeader && c.ToKey == selSockNode;
+            }
+        }
+
         // ---------- Modèle d'affichage ----------
         sealed class OvRow
         {
@@ -506,6 +548,7 @@ namespace Creature.UI
             {
                 if (e.button != 0) return;
                 e.StopPropagation();
+                sockSelected = false;
                 selectedBlock = ob.Id;
                 showBank = false;
                 selectedLink = null;
@@ -613,12 +656,20 @@ namespace Creature.UI
             var s = new Sock { El = el, Block = ob, Node = node, IsOutput = output, Kind = kind, Base = c };
             el.userData = s;
             ovSocks.Add(s);
+            if (!output)
+                el.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0) return;
+                    e.StopPropagation();
+                    SelectSocket(s);
+                });
             if (output)
             {
                 el.RegisterCallback<PointerDownEvent>(e =>
                 {
                     if (e.button != 0) return;
                     e.StopPropagation();
+                    sockDownPos = e.position;
                     dragSock = s;
                     dragPoint = canvas.WorldToLocal(e.position);
                     hoverSock = null;
@@ -654,7 +705,12 @@ namespace Creature.UI
                     hoverSock = null;
                     ClearHighlights();
                     cableLayer.MarkDirtyRepaint();
-                    if (target == null) { Show("Tirage annulé."); return; }
+                    if (target == null)
+                    {
+                        if (((Vector2)e.position - sockDownPos).magnitude < 5f) SelectSocket(s);
+                        else Show("Tirage annulé.");
+                        return;
+                    }
                     var d = GraphEditing.AddCable(sim.Brain, EndpointOf(s), EndpointOf(target), target.Kind, out string err);
                     if (d == null) { Show("Câble refusé, rien n'a changé : " + err); return; }
                     selectedLink = d;
@@ -872,6 +928,7 @@ namespace Creature.UI
         bool Related(OvCable c)
         {
             if (selectedLink != null) return c.L != null && c.L.Data == selectedLink;
+            if (SockActive) return OnSelectedSock(c);
             if (selectedBlock != null) return c.From.Id == selectedBlock || c.To.Id == selectedBlock;
             return true;
         }
@@ -1024,6 +1081,13 @@ namespace Creature.UI
                     r.Band.style.backgroundColor = band;
                 }
             }
+            if (dragSock == null)
+                foreach (var so in ovSocks)
+                {
+                    float w = IsSelectedSock(so) ? 3f : 1.5f;
+                    so.El.style.borderTopWidth = so.El.style.borderBottomWidth = so.El.style.borderLeftWidth = so.El.style.borderRightWidth = w;
+                    SetBorder(so.El, IsSelectedSock(so) ? Selected : so.Base);
+                }
             foreach (var c in ovCables)
             {
                 if (c.Marker != null)
@@ -1036,7 +1100,7 @@ namespace Creature.UI
                 }
                 if (c.Tag != null)
                 {
-                    bool show = Visible(c) && c.Pts.Count > 1 && (CableLive(c) || (Related(c) && (selectedBlock != null || selectedLink != null)));
+                    bool show = Visible(c) && c.Pts.Count > 1 && (CableLive(c) || (Related(c) && AnySelection));
                     c.Tag.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
                     if (show) c.Tag.text = CableLive(c) ? CableValue(c) : "inactif";
                     c.Tag.style.color = CableLive(c) ? CableColor(c.Kind) : HudView.DimText;
@@ -1121,7 +1185,7 @@ namespace Creature.UI
                 {
                     if (!Visible(c) || c.Pts.Count < 2) continue;
                     bool live = CableLive(c);
-                    bool rel = Related(c) && (selectedBlock != null || selectedLink != null);
+                    bool rel = Related(c) && AnySelection;
                     int want = rel ? 2 : live ? 1 : 0;
                     if (want != pass) continue;
                     var col = CableColor(c.Kind);
