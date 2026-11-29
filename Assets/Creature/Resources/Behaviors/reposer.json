@@ -1,0 +1,93 @@
+{
+  "id": "reposer",
+  "name": "Se reposer",
+  "icon": "z",
+  "color": "#4A6FA5",
+  "description": "Quand la fatigue (qui monte en marchant) dépasse un seuil, la créature s'arrête et reste immobile jusqu'à être reposée. Comme Se nourrir, son action S'arrêter ne l'emporte sur les déplacements des autres que si le câblage le décide (par exemple en inhibant leurs actions Se déplacer).",
+  "nodes": [
+    {
+      "id": "fatigue",
+      "type": "sense",
+      "label": "Fatigue",
+      "signal": "interne.fatigue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "epuise",
+      "type": "threshold",
+      "label": "Fatiguée ?",
+      "x": 220,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "threshold",
+          "value": 0.7
+        },
+        {
+          "key": "hysteresis",
+          "value": 0.55
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "type": "move",
+      "label": "S'arrêter",
+      "x": 440,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "speed",
+          "value": 0.0
+        }
+      ]
+    },
+    {
+      "id": "out_repos",
+      "type": "port_out",
+      "label": "Au repos",
+      "portType": "act",
+      "x": 440,
+      "y": 130
+    }
+  ],
+  "wires": [
+    {
+      "from": "fatigue",
+      "to": "epuise",
+      "toPort": "in"
+    },
+    {
+      "from": "epuise",
+      "to": "stop",
+      "toPort": "activation"
+    },
+    {
+      "from": "epuise",
+      "to": "out_repos",
+      "toPort": "valeur"
+    },
+    {
+      "from": "epuise",
+      "to": "out_repos",
+      "toPort": "intensite"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Seuil de fatigue",
+      "node": "epuise",
+      "key": "threshold",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "label": "Récupération avant de repartir",
+      "node": "epuise",
+      "key": "hysteresis",
+      "min": 0,
+      "max": 1
+    }
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "id": "regarder",
+  "name": "Regarder un objet",
+  "icon": "@",
+  "color": "#C9A400",
+  "description": "Tourne les yeux vers l'objet visible le plus proche (nourriture, danger ou objet neutre), sans changer de chemin. Un objet regardé de près devient familier, ce qui éteint peu à peu la curiosité qu'il suscite.",
+  "nodes": [
+    {
+      "id": "vue",
+      "type": "sense",
+      "label": "Objet vu",
+      "signal": "vision.objet.vue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "angle",
+      "type": "sense",
+      "label": "Direction objet",
+      "signal": "vision.objet.angle",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "interet",
+      "type": "multiply",
+      "label": "Intérêt",
+      "x": 220,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "b",
+          "value": 0.6
+        }
+      ]
+    },
+    {
+      "id": "look",
+      "type": "look",
+      "label": "Regarder vers",
+      "x": 440,
+      "y": 40
+    },
+    {
+      "id": "out_direction",
+      "type": "port_out",
+      "label": "Direction de l'objet",
+      "portType": "dir",
+      "x": 440,
+      "y": 170
+    }
+  ],
+  "wires": [
+    {
+      "from": "vue",
+      "to": "interet",
+      "toPort": "a"
+    },
+    {
+      "from": "interet",
+      "to": "look",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "look",
+      "toPort": "angle"
+    },
+    {
+      "from": "angle",
+      "to": "out_direction",
+      "toPort": "valeur"
+    },
+    {
+      "from": "interet",
+      "to": "out_direction",
+      "toPort": "intensite"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Intérêt",
+      "node": "interet",
+      "key": "b",
+      "min": 0,
+      "max": 1
+    }
+  ]
+}

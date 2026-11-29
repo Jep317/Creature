@@ -1,0 +1,243 @@
+{
+  "id": "suivre",
+  "name": "Suivre une cible",
+  "icon": ">",
+  "color": "#2BB39A",
+  "description": "Suit une cible qui se déplace en gardant une distance, et continue quelques secondes vers l'endroit où il l'a vue disparaître. Par défaut la cible est l'autre individu ; ses entrées Cible vue, Direction et Distance peuvent recevoir une autre cible venue d'un autre comportement (câble normal ou suppression).",
+  "nodes": [
+    {
+      "id": "vue",
+      "type": "sense",
+      "label": "Individu vu",
+      "signal": "vision.individu.vue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "angle",
+      "type": "sense",
+      "label": "Direction individu",
+      "signal": "vision.individu.angle",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "distance",
+      "type": "sense",
+      "label": "Distance individu",
+      "signal": "vision.individu.distance",
+      "x": 0,
+      "y": 220
+    },
+    {
+      "id": "rotation",
+      "type": "sense",
+      "label": "Rotation du corps",
+      "signal": "corps.rotation",
+      "x": 0,
+      "y": 330
+    },
+    {
+      "id": "in_vue",
+      "type": "port_in",
+      "label": "Cible vue",
+      "portType": "act",
+      "x": 220,
+      "y": 0
+    },
+    {
+      "id": "in_direction",
+      "type": "port_in",
+      "label": "Direction de la cible",
+      "portType": "dir",
+      "x": 220,
+      "y": 110
+    },
+    {
+      "id": "in_distance",
+      "type": "port_in",
+      "label": "Distance de la cible",
+      "portType": "val",
+      "x": 220,
+      "y": 220
+    },
+    {
+      "id": "perdue",
+      "type": "not",
+      "label": "Cible perdue ?",
+      "x": 440,
+      "y": 0
+    },
+    {
+      "id": "poursuite",
+      "type": "sustain",
+      "label": "Poursuivre encore",
+      "x": 440,
+      "y": 330,
+      "parameters": [
+        {
+          "key": "duree",
+          "value": 3.0
+        }
+      ]
+    },
+    {
+      "id": "memo_dir",
+      "type": "dir_hold",
+      "label": "Dernière direction vue",
+      "x": 660,
+      "y": 110
+    },
+    {
+      "id": "memo_dist",
+      "type": "hold",
+      "label": "Dernière distance vue",
+      "x": 660,
+      "y": 220
+    },
+    {
+      "id": "vitesse",
+      "type": "map",
+      "label": "Vitesse selon la distance",
+      "x": 880,
+      "y": 220,
+      "parameters": [
+        {
+          "key": "inMin",
+          "value": 1.5
+        },
+        {
+          "key": "inMax",
+          "value": 4.0
+        },
+        {
+          "key": "outMin",
+          "value": 0.0
+        },
+        {
+          "key": "outMax",
+          "value": 1.0
+        }
+      ]
+    },
+    {
+      "id": "move",
+      "type": "move",
+      "label": "Se déplacer",
+      "x": 1100,
+      "y": 110
+    },
+    {
+      "id": "look",
+      "type": "look",
+      "label": "Regarder vers",
+      "x": 1100,
+      "y": 260
+    }
+  ],
+  "wires": [
+    {
+      "from": "vue",
+      "to": "in_vue",
+      "toPort": "defaut"
+    },
+    {
+      "from": "angle",
+      "to": "in_direction",
+      "toPort": "defaut"
+    },
+    {
+      "from": "distance",
+      "to": "in_distance",
+      "toPort": "defaut"
+    },
+    {
+      "from": "in_vue",
+      "to": "perdue",
+      "toPort": "in"
+    },
+    {
+      "from": "in_vue",
+      "to": "poursuite",
+      "toPort": "in"
+    },
+    {
+      "from": "in_direction",
+      "to": "memo_dir",
+      "toPort": "angle"
+    },
+    {
+      "from": "perdue",
+      "to": "memo_dir",
+      "toPort": "garder"
+    },
+    {
+      "from": "rotation",
+      "to": "memo_dir",
+      "toPort": "rotation"
+    },
+    {
+      "from": "in_distance",
+      "to": "memo_dist",
+      "toPort": "in"
+    },
+    {
+      "from": "perdue",
+      "to": "memo_dist",
+      "toPort": "garder"
+    },
+    {
+      "from": "memo_dist",
+      "to": "vitesse",
+      "toPort": "in"
+    },
+    {
+      "from": "poursuite",
+      "to": "move",
+      "toPort": "activation"
+    },
+    {
+      "from": "memo_dir",
+      "to": "move",
+      "toPort": "angle"
+    },
+    {
+      "from": "vitesse",
+      "to": "move",
+      "toPort": "speed"
+    },
+    {
+      "from": "poursuite",
+      "to": "look",
+      "toPort": "activation"
+    },
+    {
+      "from": "memo_dir",
+      "to": "look",
+      "toPort": "angle"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Distance de suivi",
+      "node": "vitesse",
+      "key": "inMin",
+      "min": 0.5,
+      "max": 4
+    },
+    {
+      "label": "Vitesse maximale",
+      "node": "vitesse",
+      "key": "outMax",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "label": "Poursuite sans la voir (s)",
+      "node": "poursuite",
+      "key": "duree",
+      "min": 0,
+      "max": 10
+    }
+  ]
+}

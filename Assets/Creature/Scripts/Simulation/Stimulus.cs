@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Creature.Simulation
 {
-    public enum StimulusKind { Food = 0, Danger = 1, Neutral = 2, Obstacle = 3 }
+    public enum StimulusKind { Food = 0, Danger = 1, Neutral = 2, Obstacle = 3, Individual = 4 }
 
     /// <summary>Tout objet perceptible de l'environnement porte ce composant.</summary>
     public class Stimulus : MonoBehaviour

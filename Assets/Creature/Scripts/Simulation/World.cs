@@ -11,8 +11,15 @@ namespace Creature.Simulation
         public GameObject Root;
         public Collider Floor;
         public readonly List<Stimulus> Stimuli = new List<Stimulus>();
+        public readonly List<Congener> Congeners = new List<Congener>();
         public Vector3 Spawn = new Vector3(0f, 0f, 0f);
         public float HalfSize = 10f;
+
+        /// <summary>Fait avancer ce qui bouge seul dans le monde (les autres individus).</summary>
+        public void Step(float dt)
+        {
+            foreach (var c in Congeners) if (c != null) c.Step(dt);
+        }
 
         public void Destroy()
         {
@@ -31,6 +38,7 @@ namespace Creature.Simulation
         public static readonly Color FoodColor = new Color(0.30f, 0.75f, 0.25f);
         public static readonly Color DangerColor = new Color(0.85f, 0.15f, 0.15f);
         public static readonly Color NeutralColor = new Color(0.45f, 0.70f, 0.90f);
+        public static readonly Color CongenerColor = new Color(0.58f, 0.42f, 0.86f);
 
         public static World Build(int seed, Transform parent)
         {
@@ -100,6 +108,28 @@ namespace Creature.Simulation
                 var rb = go.AddComponent<Rigidbody>();
                 rb.mass = 3f;
                 Add(w, go, StimulusKind.Neutral, 0.35f);
+            }
+
+            // Un autre individu (provisoire : un passant scripté, pas une créature avec un cerveau).
+            // Placé après le reste : les positions des autres objets ne changent pas.
+            {
+                var p = Place(rng, placed, 0.6f, h - 2f);
+                var go = Visuals.Prim(PrimitiveType.Capsule, "Congénère", root, new Vector3(p.x, 0.45f, p.y),
+                    new Vector3(0.6f, 0.45f, 0.6f), CongenerColor, true);
+                foreach (float side in new[] { -0.18f, 0.18f })
+                {
+                    Visuals.Prim(PrimitiveType.Sphere, "Oeil", go.transform, new Vector3(side, 0.45f, 0.42f),
+                        new Vector3(0.28f, 0.28f, 0.2f), Color.white, false);
+                    Visuals.Prim(PrimitiveType.Sphere, "Pupille", go.transform, new Vector3(side, 0.45f, 0.52f),
+                        new Vector3(0.12f, 0.12f, 0.08f), new Color(0.1f, 0.1f, 0.15f), false);
+                }
+                var rb = go.AddComponent<Rigidbody>();
+                rb.isKinematic = true;
+                rb.interpolation = RigidbodyInterpolation.None;
+                Add(w, go, StimulusKind.Individual, 0.3f);
+                var c = go.AddComponent<Congener>();
+                c.Init(seed * 7919 + 17, h);
+                w.Congeners.Add(c);
             }
             return w;
         }

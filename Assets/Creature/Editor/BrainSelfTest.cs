@@ -33,6 +33,9 @@ namespace Creature.EditorTools
             Try("Enregistrement puis rechargement identiques", RoundTrip);
             Try("Préréglages fournis : aucun câble en erreur", Presets);
             Try("Cerveau vide : se construit et tourne sans rien commander", EmptyBrain);
+            Try("Banque : chaque comportement fourni se construit seul, sans erreur", BankBehaviors);
+            Try("Mémoire de direction : compense la rotation du corps", DirectionMemory);
+            Try("Prolonger : reste allumé la durée prévue", Sustain);
             string head = $"[Creature] Test du moteur : {passed} réussi(s), {failed} échec(s).";
             if (failed == 0) Debug.Log(head + "\n" + string.Join("\n", report));
             else Debug.LogError(head + "\n" + string.Join("\n", report));
@@ -256,6 +259,63 @@ namespace Creature.EditorTools
                 Check(b.Errors.Count == 0, p.name + " : " + string.Join(" ; ", b.Errors));
                 Steps(b, 10);
             }
+        }
+
+        static void BankBehaviors()
+        {
+            var lib = BrainLibrary.Load();
+            var known = new HashSet<string>(Senses.SignalNames());
+            foreach (var bd in lib.Behaviors)
+            {
+                if (!lib.IsBuiltin(bd.id)) continue;
+                var data = new BrainData { id = "banque", version = BrainMigration.CurrentVersion,
+                    behaviors = new[] { new BehaviorRef { behavior = bd.id, instance = bd.id } } };
+                BrainMigration.AddMotorLinks(data, bd.id, bd);
+                var b = new BrainRuntime(data, lib.GetBehavior, 1);
+                Check(b.Errors.Count == 0, bd.id + " : " + string.Join(" ; ", b.Errors));
+                foreach (var n in bd.nodes)
+                    if (n.type == "sense") Check(known.Contains(n.signal), bd.id + " : perception inconnue " + n.signal);
+                if (bd.exposed != null)
+                    foreach (var e in bd.exposed) Check(GraphEditing.FindNode(bd, e.node) != null, bd.id + " : curseur sur un nœud absent " + e.node);
+                Steps(b, 10);
+            }
+        }
+
+        static void DirectionMemory()
+        {
+            var g = N("garder", "constant", ("value", 0f));
+            var bd = new BehaviorData
+            {
+                id = "memdir", name = "memdir",
+                nodes = new[] { N("a", "constant", ("value", 0.5f)), g, N("r", "constant", ("value", 1f)),
+                                N("m", "dir_hold"), N("move", "move", ("activation", 1f)) },
+                wires = new[] { W("a", "m", "angle"), W("garder", "m", "garder"), W("r", "m", "rotation"), W("m", "move", "angle") }
+            };
+            var brain = Brain(new[] { bd });
+            Steps(brain, 1);
+            Near(brain.Find("memdir").Node("m").Output, 0.5f, "sans garder, suit l'entrée");
+            brain.Find("memdir").Node("garder").SetParam("value", 1f);
+            Steps(brain, 10); // 10 pas de 0,02 s à 1 rad/s vers la droite : -0,2 rad
+            Near(brain.Find("memdir").Node("m").Output, 0.3f, "angle corrigé de la rotation");
+        }
+
+        static void Sustain()
+        {
+            var bd = new BehaviorData
+            {
+                id = "prolonger", name = "prolonger",
+                nodes = new[] { N("i", "constant", ("value", 1f)), N("p", "sustain", ("duree", 0.1f)), N("move", "move") },
+                wires = new[] { W("i", "p", "in"), W("p", "move", "activation") }
+            };
+            var brain = Brain(new[] { bd });
+            Steps(brain, 2);
+            var p = brain.Find("prolonger").Node("p");
+            Near(p.Output, 1f, "allumé tant que l'entrée l'est");
+            brain.Find("prolonger").Node("i").SetParam("value", 0f);
+            Steps(brain, 4);   // 0,08 s < 0,1 s
+            Near(p.Output, 1f, "encore allumé juste après");
+            Steps(brain, 3);   // 0,14 s > 0,1 s
+            Near(p.Output, 0f, "éteint après la durée");
         }
     }
 }

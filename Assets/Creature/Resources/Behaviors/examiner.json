@@ -1,0 +1,195 @@
+{
+  "id": "examiner",
+  "name": "Examiner",
+  "icon": "i",
+  "color": "#A0522D",
+  "description": "Devant un objet nouveau tout proche, la créature s'en approche lentement, s'arrête devant et le fixe jusqu'à ce qu'il lui devienne familier (environ 4 s de regard de près). Ensuite l'objet n'est plus nouveau et le comportement s'éteint.",
+  "nodes": [
+    {
+      "id": "vue",
+      "type": "sense",
+      "label": "Objet nouveau vu",
+      "signal": "vision.nouveau.vue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "nouveaute",
+      "type": "sense",
+      "label": "Nouveauté",
+      "signal": "vision.nouveau.nouveaute",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "distance",
+      "type": "sense",
+      "label": "Distance objet nouveau",
+      "signal": "vision.nouveau.distance",
+      "x": 0,
+      "y": 220
+    },
+    {
+      "id": "angle",
+      "type": "sense",
+      "label": "Direction objet nouveau",
+      "signal": "vision.nouveau.angle",
+      "x": 0,
+      "y": 330
+    },
+    {
+      "id": "proche",
+      "type": "threshold",
+      "label": "Tout proche ?",
+      "x": 220,
+      "y": 220,
+      "parameters": [
+        {
+          "key": "threshold",
+          "value": 2.0
+        },
+        {
+          "key": "hysteresis",
+          "value": 0.4
+        },
+        {
+          "key": "below",
+          "value": 1.0
+        }
+      ]
+    },
+    {
+      "id": "ici",
+      "type": "and",
+      "label": "Vu ET proche",
+      "x": 440,
+      "y": 0
+    },
+    {
+      "id": "envie",
+      "type": "multiply",
+      "label": "Envie d'examiner",
+      "x": 660,
+      "y": 60
+    },
+    {
+      "id": "vitesse",
+      "type": "map",
+      "label": "Approche lente",
+      "x": 440,
+      "y": 330,
+      "parameters": [
+        {
+          "key": "inMin",
+          "value": 0.5
+        },
+        {
+          "key": "inMax",
+          "value": 2.0
+        },
+        {
+          "key": "outMin",
+          "value": 0.0
+        },
+        {
+          "key": "outMax",
+          "value": 0.3
+        }
+      ]
+    },
+    {
+      "id": "move",
+      "type": "move",
+      "label": "Se déplacer",
+      "x": 880,
+      "y": 60
+    },
+    {
+      "id": "look",
+      "type": "look",
+      "label": "Regarder vers",
+      "x": 880,
+      "y": 220
+    }
+  ],
+  "wires": [
+    {
+      "from": "vue",
+      "to": "ici",
+      "toPort": "a"
+    },
+    {
+      "from": "distance",
+      "to": "proche",
+      "toPort": "in"
+    },
+    {
+      "from": "proche",
+      "to": "ici",
+      "toPort": "b"
+    },
+    {
+      "from": "ici",
+      "to": "envie",
+      "toPort": "a"
+    },
+    {
+      "from": "nouveaute",
+      "to": "envie",
+      "toPort": "b"
+    },
+    {
+      "from": "distance",
+      "to": "vitesse",
+      "toPort": "in"
+    },
+    {
+      "from": "envie",
+      "to": "move",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "move",
+      "toPort": "angle"
+    },
+    {
+      "from": "vitesse",
+      "to": "move",
+      "toPort": "speed"
+    },
+    {
+      "from": "envie",
+      "to": "look",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "look",
+      "toPort": "angle"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Distance d'examen",
+      "node": "proche",
+      "key": "threshold",
+      "min": 0.5,
+      "max": 4
+    },
+    {
+      "label": "Distance d'arrêt",
+      "node": "vitesse",
+      "key": "inMin",
+      "min": 0,
+      "max": 1.5
+    },
+    {
+      "label": "Vitesse d'approche",
+      "node": "vitesse",
+      "key": "outMax",
+      "min": 0,
+      "max": 1
+    }
+  ]
+}

@@ -374,7 +374,7 @@ namespace Creature.UI
             string others = "";
             foreach (var c in brain.Contributors) if (c != dom) others += (others.Length > 0 ? ", " : "") + c.Name;
             dominantLabel.text = dom != null ? "Dominant : " + dom.Name + (others.Length > 0 ? "   ·   aussi : " + others : "") : "Aucun comportement n'agit";
-            eventLabel.text = $"Faim {sim.Inner.Hunger:0.00} · douleur {sim.Inner.Pain:0.00} · repas {sim.Motor.MealsEaten}"
+            eventLabel.text = $"Faim {sim.Inner.Hunger:0.00} · douleur {sim.Inner.Pain:0.00} · fatigue {sim.Inner.Fatigue:0.00} · repas {sim.Motor.MealsEaten}"
                 + (sim.Motor.LastEvent.Length > 0 ? " · dernier événement : " + sim.Motor.LastEvent : "")
                 + " · " + sim.Locomotion.Name;
         }

@@ -29,6 +29,28 @@ Construire un cerveau sur mesure : dans l'onglet Cerveau de la vue générale, �
 Pour retirer un comportement du cerveau : clic sur son bloc puis Suppr (ou « Retirer du cerveau »
 dans l'inspecteur) ; il reste dans la banque. Suppr sur un câble sélectionné le supprime.
 
+## Banque de comportements
+
+Fournis : Errer, Explorer, Éviter les obstacles, Fuir le danger, Chercher la nourriture,
+Se nourrir, Se reposer, Regarder un objet, Examiner, Curiosité, Approcher un individu,
+Suivre une cible.
+
+Perceptions qui les servent (en plus de la vision par catégorie, des obstacles, du toucher et
+de la proprioception) :
+- `interne.fatigue` : monte en marchant (selon la vitesse), redescend à l'arrêt.
+- `vision.objet.*` : l'objet visible le plus proche (nourriture, danger ou neutre) ;
+  `vision.nouveau.*` : l'objet visible le plus nouveau. `.nouveaute` = 1 − familiarité.
+  Un objet devient familier quand la créature le regarde de près (moins de 1,3 m, dans l'axe du
+  regard) ; il est lentement oublié.
+- `lieu.familiarite` : combien la créature connaît l'endroit où elle est (grille de 1 m de l'arène) ;
+  `lieu.inexplore.angle` / `.nouveaute` : direction et nouveauté du lieu proche le moins connu.
+- `vision.individu.*`, `toucher.individu` : l'autre individu. **Provisoire** : c'est un passant
+  scripté (capsule violette), qui marche au hasard et s'arrête par moments, pas une seconde
+  créature avec un cerveau. Son mouvement ne dépend que de la graine : le reset reste exact.
+
+Nœuds ajoutés : « Mémoire de direction » (garde un angle en le corrigeant de la rotation du
+corps) et « Prolonger » (reste allumé quelques secondes après son entrée).
+
 ## Architecture (P0a)
 
 - `Scripts/Brain` : noyau C# pur, sans Unity. Graphe de nœuds (perception, condition, logique,

@@ -29,8 +29,8 @@ namespace Creature.Simulation
         public Transform ArmL, ArmR, PupilL, PupilR, Mouth;
 
         // Contacts physiques depuis la dernière lecture des capteurs
-        public readonly bool[] Touching = new bool[4];
-        public readonly Stimulus[] LastTouched = new Stimulus[4];
+        public readonly bool[] Touching = new bool[5];
+        public readonly Stimulus[] LastTouched = new Stimulus[5];
 
         public static CreatureBody Create(Transform parent, Vector3 groundPos, float yawDeg, Collider floor)
         {
@@ -106,10 +106,14 @@ namespace Creature.Simulation
             seg.localScale = new Vector3(thickness, len * 0.5f, thickness);
         }
 
+        /// <summary>Direction du regard (radians, relative à l'avant), telle que demandée au dernier pas.</summary>
+        public float LookAngle { get; private set; }
+
         /// <summary>Oriente les pupilles vers un angle (radians, positif = à droite).</summary>
         public void SetLook(float angle)
         {
             float a = Mathf.Clamp(angle, -1.2f, 1.2f);
+            LookAngle = a;
             var p = new Vector3(Mathf.Sin(a) * 0.3f, 0f, 0.25f + Mathf.Cos(a) * 0.13f);
             PupilL.localPosition = Vector3.Lerp(PupilL.localPosition, p, 0.3f);
             PupilR.localPosition = Vector3.Lerp(PupilR.localPosition, p, 0.3f);

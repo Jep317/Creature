@@ -122,6 +122,7 @@ namespace Creature.Simulation
             Locomotion = new SimpleBipedLocomotion();
             Locomotion.Initialize(Body);
             Inner.Reset();
+            Senses.Reset();
             Motor.Reset();
             Board.Clear();
             SimTime = 0f;
@@ -297,6 +298,7 @@ namespace Creature.Simulation
             Brain.Step(Board, Dt, SimTime);
             Motor.Apply(Brain.Commands, Body, Locomotion, Inner, Dt);
             Body.ClearContacts();
+            World.Step(Dt);
             Physics.Simulate(Dt);
             Locomotion.AfterPhysics(Dt);
             SimTime += Dt;

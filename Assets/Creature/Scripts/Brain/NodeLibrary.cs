@@ -163,6 +163,23 @@ namespace Creature.Brain
                 return n.State0;
             }));
 
+            // Mémoire de direction : comme Mémoire, mais pour un angle relatif à la créature. Pendant "garder",
+            // l'angle gardé est corrigé de la rotation de la créature (entrée "rotation", en rad/s, reliée à
+            // corps.rotation) : la direction mémorisée reste fixe dans le monde au lieu de tourner avec le corps.
+            Add(Def("dir_hold", "Mémoire de direction", NodeCategory.Logic, new[] { "angle", "garder", "rotation" }, new[] { 0f, 0f, 0f }, (n, c) =>
+            {
+                if (n.In(1) > 0.5f) n.State0 = Angles.Wrap(n.State0 - n.In(2) * c.Dt);
+                else n.State0 = n.In(0);
+                return n.State0;
+            }));
+            // Prolonger : vaut 1 tant que l'entrée est active (> 0,5), puis reste à 1 encore "duree" secondes.
+            Add(Def("sustain", "Prolonger", NodeCategory.Logic, new[] { "in" }, new[] { 0f }, (n, c) =>
+            {
+                if (n.In(0) > 0.5f) n.State0 = Math.Max(0f, n.P("duree"));
+                else n.State0 = Math.Max(0f, n.State0 - c.Dt);
+                return n.State0 > 0f ? 1f : 0f;
+            }, new[] { "duree" }, new[] { 2f }));
+
             // --- Actions (intentions motrices, jamais des forces) ---
             Add(Action("move", "Se déplacer", "move", new[] { "activation", "angle", "speed" }, new[] { 0f, 0f, 0.5f }));
             Add(Action("turn", "Tourner", "turn", new[] { "activation", "rate" }, new[] { 0f, 0f }));

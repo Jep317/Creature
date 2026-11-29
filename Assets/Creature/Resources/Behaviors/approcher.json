@@ -1,0 +1,163 @@
+{
+  "id": "approcher",
+  "name": "Approcher un individu",
+  "icon": "+",
+  "color": "#D45D9E",
+  "description": "Quand la créature voit l'autre individu, elle le regarde et va vers lui en ralentissant, puis reste à côté de lui. (L'individu est pour l'instant un passant scripté, pas une seconde créature.)",
+  "nodes": [
+    {
+      "id": "vue",
+      "type": "sense",
+      "label": "Individu vu",
+      "signal": "vision.individu.vue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "angle",
+      "type": "sense",
+      "label": "Direction individu",
+      "signal": "vision.individu.angle",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "distance",
+      "type": "sense",
+      "label": "Distance individu",
+      "signal": "vision.individu.distance",
+      "x": 0,
+      "y": 220
+    },
+    {
+      "id": "envie",
+      "type": "multiply",
+      "label": "Envie d'approcher",
+      "x": 220,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "b",
+          "value": 0.8
+        }
+      ]
+    },
+    {
+      "id": "vitesse",
+      "type": "map",
+      "label": "Ralentir en arrivant",
+      "x": 220,
+      "y": 220,
+      "parameters": [
+        {
+          "key": "inMin",
+          "value": 1.0
+        },
+        {
+          "key": "inMax",
+          "value": 4.0
+        },
+        {
+          "key": "outMin",
+          "value": 0.0
+        },
+        {
+          "key": "outMax",
+          "value": 0.8
+        }
+      ]
+    },
+    {
+      "id": "move",
+      "type": "move",
+      "label": "Se déplacer",
+      "x": 440,
+      "y": 40
+    },
+    {
+      "id": "look",
+      "type": "look",
+      "label": "Regarder vers",
+      "x": 440,
+      "y": 180
+    },
+    {
+      "id": "out_direction",
+      "type": "port_out",
+      "label": "Direction de l'individu",
+      "portType": "dir",
+      "x": 660,
+      "y": 110
+    }
+  ],
+  "wires": [
+    {
+      "from": "vue",
+      "to": "envie",
+      "toPort": "a"
+    },
+    {
+      "from": "distance",
+      "to": "vitesse",
+      "toPort": "in"
+    },
+    {
+      "from": "envie",
+      "to": "move",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "move",
+      "toPort": "angle"
+    },
+    {
+      "from": "vitesse",
+      "to": "move",
+      "toPort": "speed"
+    },
+    {
+      "from": "envie",
+      "to": "look",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "look",
+      "toPort": "angle"
+    },
+    {
+      "from": "angle",
+      "to": "out_direction",
+      "toPort": "valeur"
+    },
+    {
+      "from": "envie",
+      "to": "out_direction",
+      "toPort": "intensite"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Envie d'approcher",
+      "node": "envie",
+      "key": "b",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "label": "Distance d'arrêt",
+      "node": "vitesse",
+      "key": "inMin",
+      "min": 0.3,
+      "max": 3
+    },
+    {
+      "label": "Vitesse",
+      "node": "vitesse",
+      "key": "outMax",
+      "min": 0,
+      "max": 1
+    }
+  ]
+}

@@ -1,0 +1,216 @@
+{
+  "id": "curiosite",
+  "name": "Curiosité",
+  "icon": "!?",
+  "color": "#E8743B",
+  "description": "Attirée par la nouveauté : la créature regarde l'objet visible le plus nouveau et va vers lui. Arrivée tout près, elle cesse d'avancer (Examiner peut prendre le relais) mais continue de le regarder, ce qui le rend familier. Publie une sortie Direction intéressante et une sortie Curiosité (intensité de l'intérêt) utilisables par d'autres comportements.",
+  "nodes": [
+    {
+      "id": "vue",
+      "type": "sense",
+      "label": "Objet nouveau vu",
+      "signal": "vision.nouveau.vue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "nouveaute",
+      "type": "sense",
+      "label": "Nouveauté",
+      "signal": "vision.nouveau.nouveaute",
+      "x": 0,
+      "y": 110
+    },
+    {
+      "id": "distance",
+      "type": "sense",
+      "label": "Distance objet nouveau",
+      "signal": "vision.nouveau.distance",
+      "x": 0,
+      "y": 220
+    },
+    {
+      "id": "angle",
+      "type": "sense",
+      "label": "Direction objet nouveau",
+      "signal": "vision.nouveau.angle",
+      "x": 0,
+      "y": 330
+    },
+    {
+      "id": "interet",
+      "type": "multiply",
+      "label": "Intérêt (vu x nouveauté)",
+      "x": 220,
+      "y": 40
+    },
+    {
+      "id": "force",
+      "type": "multiply",
+      "label": "Force de la curiosité",
+      "x": 440,
+      "y": 40,
+      "parameters": [
+        {
+          "key": "b",
+          "value": 0.6
+        }
+      ]
+    },
+    {
+      "id": "loin",
+      "type": "threshold",
+      "label": "Encore loin ?",
+      "x": 220,
+      "y": 220,
+      "parameters": [
+        {
+          "key": "threshold",
+          "value": 1.8
+        },
+        {
+          "key": "hysteresis",
+          "value": 0.3
+        }
+      ]
+    },
+    {
+      "id": "approche",
+      "type": "and",
+      "label": "Curiosité ET loin",
+      "x": 660,
+      "y": 100
+    },
+    {
+      "id": "move",
+      "type": "move",
+      "label": "Se déplacer",
+      "x": 880,
+      "y": 60,
+      "parameters": [
+        {
+          "key": "speed",
+          "value": 0.5
+        }
+      ]
+    },
+    {
+      "id": "look",
+      "type": "look",
+      "label": "Regarder vers",
+      "x": 880,
+      "y": 220
+    },
+    {
+      "id": "out_direction",
+      "type": "port_out",
+      "label": "Direction intéressante",
+      "portType": "dir",
+      "x": 1100,
+      "y": 60
+    },
+    {
+      "id": "out_curiosite",
+      "type": "port_out",
+      "label": "Curiosité",
+      "portType": "val",
+      "x": 1100,
+      "y": 220
+    }
+  ],
+  "wires": [
+    {
+      "from": "vue",
+      "to": "interet",
+      "toPort": "a"
+    },
+    {
+      "from": "nouveaute",
+      "to": "interet",
+      "toPort": "b"
+    },
+    {
+      "from": "interet",
+      "to": "force",
+      "toPort": "a"
+    },
+    {
+      "from": "distance",
+      "to": "loin",
+      "toPort": "in"
+    },
+    {
+      "from": "force",
+      "to": "approche",
+      "toPort": "a"
+    },
+    {
+      "from": "loin",
+      "to": "approche",
+      "toPort": "b"
+    },
+    {
+      "from": "approche",
+      "to": "move",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "move",
+      "toPort": "angle"
+    },
+    {
+      "from": "force",
+      "to": "look",
+      "toPort": "activation"
+    },
+    {
+      "from": "angle",
+      "to": "look",
+      "toPort": "angle"
+    },
+    {
+      "from": "angle",
+      "to": "out_direction",
+      "toPort": "valeur"
+    },
+    {
+      "from": "approche",
+      "to": "out_direction",
+      "toPort": "intensite"
+    },
+    {
+      "from": "interet",
+      "to": "out_curiosite",
+      "toPort": "valeur"
+    },
+    {
+      "from": "interet",
+      "to": "out_curiosite",
+      "toPort": "intensite"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Force de la curiosité",
+      "node": "force",
+      "key": "b",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "label": "Vitesse",
+      "node": "move",
+      "key": "speed",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "label": "Distance où elle s'arrête",
+      "node": "loin",
+      "key": "threshold",
+      "min": 0.5,
+      "max": 4
+    }
+  ]
+}
