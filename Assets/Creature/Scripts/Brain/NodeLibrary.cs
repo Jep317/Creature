@@ -180,6 +180,24 @@ namespace Creature.Brain
                 else n.State0 = n.In(0);
                 return n.State0;
             }));
+            // Cap de promenade : garde un cap (fixe dans le monde, corrigé de la rotation du corps) pendant une durée
+            // tirée au hasard entre dureeMin et dureeMax, puis vire d'un angle tiré entre virageMin et virageMax (rad), à gauche ou à droite.
+            // Sortie : angle du cap par rapport au corps. Donne des trajets droits ponctués de virages, comme une promenade.
+            Add(Def("wander", "Cap de promenade", NodeCategory.Source, new[] { "rotation" }, new[] { 0f }, (n, c) =>
+            {
+                n.State0 = Angles.Wrap(n.State0 - n.In(0) * c.Dt);
+                n.State1 -= c.Dt;
+                if (n.State1 <= 0f)
+                {
+                    float lo = Math.Max(0f, n.P("virageMin")), hi = Math.Max(lo, n.P("virageMax"));
+                    float turn = lo + (hi - lo) * c.Rng.Next();
+                    if (c.Rng.Next() < 0.5f) turn = -turn;
+                    n.State0 = Angles.Wrap(n.State0 + turn);
+                    float dmin = Math.Max(0.1f, n.P("dureeMin")), dmax = Math.Max(dmin, n.P("dureeMax"));
+                    n.State1 = dmin + (dmax - dmin) * c.Rng.Next();
+                }
+                return n.State0;
+            }, new[] { "dureeMin", "dureeMax", "virageMin", "virageMax" }, new[] { 3f, 8f, 0.3f, 1.6f }));
             // Prolonger : vaut 1 tant que l'entrée est active (> 0,5), puis reste à 1 encore "duree" secondes.
             Add(Def("sustain", "Prolonger", NodeCategory.Logic, new[] { "in" }, new[] { 0f }, (n, c) =>
             {

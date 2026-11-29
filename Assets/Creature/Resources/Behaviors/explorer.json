@@ -3,7 +3,7 @@
   "name": "Explorer",
   "icon": "*",
   "color": "#1B7FA3",
-  "description": "Se dirige vers les endroits de l'arène où la créature est le moins passée (mémoire des lieux). Contrairement à Errer, qui va au hasard, il couvre peu à peu tout l'espace. Son envie baisse quand tout ce qui l'entoure est déjà connu.",
+  "description": "Se dirige vers les endroits de l'arène que la créature n'a encore jamais vus (mémoire des lieux apprise par la vue, comme le brouillard). Contrairement à Errer, qui se promène sans but, il couvre peu à peu tout l'espace. Son envie baisse quand tout ce qui est atteignable alentour a déjà été vu.",
   "nodes": [
     {
       "id": "nouveaute",

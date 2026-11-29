@@ -270,6 +270,7 @@ namespace Creature.UI
                 foreach (var key in n.Def.Params) ParamRow(b, nd, key, false);
                 if (n.Def.Type == "threshold") Note("below = 1 : le seuil s'allume quand l'entrée passe SOUS la valeur. hysteresis évite de clignoter autour du seuil.");
                 if (n.Def.Type == "noise") Note("rate : vitesse à laquelle le bruit change.");
+                if (n.Def.Type == "wander") Note("Garde un cap droit pendant une durée au hasard (dureeMin..dureeMax, s), puis vire de virageMin..virageMax (rad). Reliez « rotation » à la perception corps.rotation pour que le cap reste fixe dans le monde.");
                 if (n.Def.Type == "sustain") Note("duree : temps (s) pendant lequel la sortie reste à 1 après l'extinction de l'entrée.");
             }
             Note("« curseur » ajoute ce réglage au panneau des comportements, pour l'ajuster pendant la simulation.");

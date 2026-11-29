@@ -136,9 +136,14 @@ namespace Creature.Simulation
 
         // Mémoire des lieux : grille de familiarité de l'arène (1 case = CellSize m).
         public float CellSize = 1f;
-        public float PlaceLearnRate = 0.5f;     // familiarité gagnée par seconde passée dans une case
+        public float PlaceLearnRate = 0.5f;     // familiarité gagnée par seconde passée dans une case (en plus de la vue)
         public float PlaceForgetRate = 0.01f;   // oubli (par seconde)
-        public float ExploreLookahead = 3f;     // distance des points comparés pour trouver le lieu le moins connu
+        public float SightRange = 6f;           // m : les cases vues jusqu'à cette distance deviennent connues
+        public float SightLearnRate = 1.2f;     // familiarité gagnée par seconde pour une case vue
+        public float SightNear = 1.5f;          // m : vu tout autour, même hors du cône de vision
+        public float ExploreLookahead = 9f;     // distance max des points comparés pour trouver le lieu le moins connu
+        public float ExploreSampleStep = 1.5f;  // m entre deux points comparés sur une même direction
+        public float ExploreDistanceCost = 0.02f; // par m : à nouveauté égale, préférer le plus proche
         public int ExploreDirections = 12;
         public float ExploreKeepBonus = 0.05f;  // préférence pour la direction déjà choisie (évite d'hésiter entre deux directions égales)
 
@@ -244,7 +249,7 @@ namespace Creature.Simulation
 
             // --- Lieux : familiarité de l'endroit et direction du lieu le moins connu ---
             if (places == null || !Mathf.Approximately(gridHalf, world.HalfSize)) InitPlaces(world);
-            LearnPlace(t.position, dt);
+            LearnPlace(t.position, fwd, dt);
             board.Set("lieu.familiarite", PlaceAt(t.position.x, t.position.z));
             SenseUnexplored(board, t, fwd);
 
@@ -315,7 +320,12 @@ namespace Creature.Simulation
 
         float Cell(int i, int j) => places[Mathf.Clamp(j, 0, gridN - 1) * gridN + Mathf.Clamp(i, 0, gridN - 1)];
 
-        void LearnPlace(Vector3 pos, float dt)
+        /// <summary>
+        /// Mémoire des lieux, apprise par la vue (comme le brouillard du mode Niveaux, sans le lire) :
+        /// une case vue dans le cône de vision (ou tout près) devient peu à peu connue ; un obstacle cache ce qui est derrière.
+        /// La case où se tient la créature est aussi apprise.
+        /// </summary>
+        void LearnPlace(Vector3 pos, Vector3 fwd, float dt)
         {
             float keep = Mathf.Clamp01(1f - PlaceForgetRate * dt);
             for (int i = 0; i < places.Length; i++) places[i] *= keep;
@@ -323,8 +333,37 @@ namespace Creature.Simulation
             int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z + gridHalf) / CellSize), 0, gridN - 1);
             int c = cz * gridN + cx;
             places[c] = Mathf.Min(1f, places[c] + PlaceLearnRate * dt);
+
+            var origin = new Vector3(pos.x, 0.5f, pos.z);
+            float cosHalf = Mathf.Cos(VisionHalfAngle * Mathf.Deg2Rad);
+            int r = Mathf.CeilToInt(SightRange / CellSize);
+            for (int j = Mathf.Max(0, cz - r); j <= Mathf.Min(gridN - 1, cz + r); j++)
+                for (int i = Mathf.Max(0, cx - r); i <= Mathf.Min(gridN - 1, cx + r); i++)
+                {
+                    var center = new Vector3((i + 0.5f) * CellSize - gridHalf, 0.5f, (j + 0.5f) * CellSize - gridHalf);
+                    var d = center - origin;
+                    float dist = d.magnitude;
+                    if (dist > SightRange) continue;
+                    if (dist > SightNear && Vector3.Dot(d / dist, fwd) < cosHalf) continue;
+                    if (dist > 0.5f * CellSize && Blocked(origin, d / dist, dist - 0.5f * CellSize)) continue;
+                    int k = j * gridN + i;
+                    places[k] = Mathf.Min(1f, places[k] + SightLearnRate * dt);
+                }
         }
 
+        /// <summary>Un obstacle coupe-t-il la ligne de vue avant cette distance ?</summary>
+        static bool Blocked(Vector3 origin, Vector3 dir, float dist)
+        {
+            if (!Physics.Raycast(origin, dir, out var hit, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
+            var s = hit.collider.GetComponentInParent<Stimulus>();
+            return s != null && s.Kind == StimulusKind.Obstacle;
+        }
+
+        /// <summary>
+        /// Direction (parmi 12, fixes dans l'arène) qui mène le plus vite à un endroit jamais vu.
+        /// Sur chaque direction, des points tous les 1,5 m jusqu'au premier obstacle ; on garde le moins connu
+        /// (un peu pénalisé par la distance). Pas d'itinéraire : un endroit caché derrière un mur ne compte pas.
+        /// </summary>
         void SenseUnexplored(SignalBoard board, Transform t, Vector3 fwd)
         {
             var pos = t.position;
@@ -340,26 +379,27 @@ namespace Creature.Simulation
                 float world = i * 2f * Mathf.PI / ExploreDirections;
                 float rel = Angles.Wrap(world - yaw);
                 var dir = new Vector3(Mathf.Sin(world), 0f, Mathf.Cos(world));
-                var p = pos + dir * ExploreLookahead;
-                if (Mathf.Abs(p.x) > gridHalf - 0.5f || Mathf.Abs(p.z) > gridHalf - 0.5f) continue;
-                bool blocked = false;
+                float reach = ExploreLookahead;
                 if (Physics.Raycast(origin, dir, out var hit, ExploreLookahead, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 {
                     var hs = hit.collider.GetComponentInParent<Stimulus>();
-                    if (hs != null && hs.Kind == StimulusKind.Obstacle)
-                    {
-                        // Chemin barré par un mur ou un obstacle : on juge l'endroit atteignable (juste devant
-                        // l'obstacle), pas les cases derrière ou dessous, où la créature n'a jamais pu aller
-                        // (elles resteraient « inconnues » pour toujours et attireraient contre le mur).
-                        blocked = true;
-                        p = pos + dir * Mathf.Max(0f, hit.distance - 0.5f);
-                    }
+                    // Chemin barré : on ne juge que l'endroit atteignable, devant l'obstacle (les cases derrière
+                    // ou dessous resteraient « inconnues » pour toujours et attireraient contre le mur).
+                    if (hs != null && hs.Kind == StimulusKind.Obstacle) reach = Mathf.Max(0f, hit.distance - 0.5f);
                 }
-                float fam = PlaceAt(p.x, p.z);
-                float score = fam + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
-                if (blocked) score += 1f;
+                float dirFam = float.MaxValue, dirScore = float.MaxValue;
+                for (float dist = ExploreSampleStep; dist <= reach + 1e-3f; dist += ExploreSampleStep)
+                {
+                    var p = pos + dir * dist;
+                    if (Mathf.Abs(p.x) > gridHalf - 0.5f || Mathf.Abs(p.z) > gridHalf - 0.5f) break;
+                    float fam = PlaceAt(p.x, p.z);
+                    float sc = fam + ExploreDistanceCost * dist;
+                    if (sc < dirScore) { dirScore = sc; dirFam = fam; }
+                }
+                if (dirFam == float.MaxValue) continue;   // rien d'atteignable dans cette direction
+                float score = dirScore + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
                 if (i == lastExploreDir) score -= ExploreKeepBonus;   // garder la direction choisie, sauf si une autre est nettement mieux
-                if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = fam; bestDir = i; }
+                if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = dirFam; bestDir = i; }
             }
             lastExploreDir = bestDir;
             board.Set("lieu.inexplore.angle", bestAngle);

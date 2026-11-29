@@ -3,31 +3,38 @@
   "name": "Errer",
   "icon": "~",
   "color": "#8E9AAF",
-  "description": "Avance au hasard en changeant doucement de direction. Faible activation permanente : il s'exprime quand rien d'autre ne se passe. Son entrée Direction peut recevoir ou se voir imposer (suppression) une direction venue d'un autre comportement.",
+  "description": "Se promène sans but : garde un cap droit quelques secondes, puis tourne d'un angle au hasard, comme un promeneur. Il n'a aucune mémoire des lieux (c'est la différence avec Explorer). Faible activation permanente : il s'exprime quand rien d'autre ne se passe. Son entrée Direction peut recevoir ou se voir imposer (suppression) une direction venue d'un autre comportement.",
   "nodes": [
     {
-      "id": "bruit",
-      "type": "noise",
-      "label": "Bruit",
+      "id": "rotation",
+      "type": "sense",
+      "signal": "corps.rotation",
+      "label": "Rotation du corps",
       "x": 0,
-      "y": 40,
-      "parameters": [
-        {
-          "key": "rate",
-          "value": 0.6
-        }
-      ]
+      "y": 40
     },
     {
-      "id": "amplitude",
-      "type": "multiply",
-      "label": "Amplitude",
+      "id": "cap",
+      "type": "wander",
+      "label": "Cap de promenade",
       "x": 220,
       "y": 40,
       "parameters": [
         {
-          "key": "b",
-          "value": 1.2
+          "key": "dureeMin",
+          "value": 3.0
+        },
+        {
+          "key": "dureeMax",
+          "value": 8.0
+        },
+        {
+          "key": "virageMin",
+          "value": 0.3
+        },
+        {
+          "key": "virageMax",
+          "value": 1.6
         }
       ]
     },
@@ -59,12 +66,12 @@
   ],
   "wires": [
     {
-      "from": "bruit",
-      "to": "amplitude",
-      "toPort": "a"
+      "from": "rotation",
+      "to": "cap",
+      "toPort": "rotation"
     },
     {
-      "from": "amplitude",
+      "from": "cap",
       "to": "in_direction",
       "toPort": "defaut"
     },
@@ -90,18 +97,25 @@
       "max": 1
     },
     {
-      "label": "Amplitude des virages",
-      "node": "amplitude",
-      "key": "b",
-      "min": 0,
-      "max": 3
+      "label": "Ligne droite min. (s)",
+      "node": "cap",
+      "key": "dureeMin",
+      "min": 0.5,
+      "max": 20
     },
     {
-      "label": "Fréquence des virages",
-      "node": "bruit",
-      "key": "rate",
-      "min": 0.05,
-      "max": 3
+      "label": "Ligne droite max. (s)",
+      "node": "cap",
+      "key": "dureeMax",
+      "min": 0.5,
+      "max": 30
+    },
+    {
+      "label": "Virage max. (rad)",
+      "node": "cap",
+      "key": "virageMax",
+      "min": 0,
+      "max": 3.14
     }
   ]
 }

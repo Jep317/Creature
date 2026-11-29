@@ -26,6 +26,7 @@ namespace Creature.Brain
         public float PrevOutput;
         public bool Evaluated;
         public float State0;
+        public float State1;   // seconde mémoire (ex. minuterie du Cap de promenade)
 
         // Effets des liens entre comportements (remis à zéro à chaque pas)
         public readonly BlockState[] InputBlock;
@@ -200,7 +201,7 @@ namespace Creature.Brain
                     var n = new NodeRuntime(nd, def, this);
                     if (old.TryGetValue(nd.id, out var o) && o.Def == def)
                     {
-                        n.Output = o.Output; n.PrevOutput = o.PrevOutput; n.State0 = o.State0;
+                        n.Output = o.Output; n.PrevOutput = o.PrevOutput; n.State0 = o.State0; n.State1 = o.State1;
                     }
                     Nodes.Add(n);
                     byId[nd.id] = n;
@@ -268,14 +269,14 @@ namespace Creature.Brain
         /// <summary>Reset reçu par un câble : l'état interne des nœuds repart de zéro (le comportement continue de tourner).</summary>
         public void ResetInternal()
         {
-            foreach (var n in Nodes) n.Output = n.PrevOutput = n.State0 = 0f;
+            foreach (var n in Nodes) n.Output = n.PrevOutput = n.State0 = n.State1 = 0f;
         }
 
         public void ResetState()
         {
             foreach (var n in Nodes)
             {
-                n.Output = n.PrevOutput = n.State0 = n.RawActivation = 0f;
+                n.Output = n.PrevOutput = n.State0 = n.State1 = n.RawActivation = 0f;
                 n.Evaluated = false;
             }
             RawActivation = Activation = Contribution = ExportedActivation = 0f;

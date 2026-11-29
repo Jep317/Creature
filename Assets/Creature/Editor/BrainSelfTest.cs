@@ -39,6 +39,7 @@ namespace Creature.EditorTools
             Try("Banque : chaque comportement fourni se construit seul, sans erreur", BankBehaviors);
             Try("Mémoire de direction : compense la rotation du corps", DirectionMemory);
             Try("Prolonger : reste allumé la durée prévue", Sustain);
+            Try("Cap de promenade : ligne droite, puis virage", Wander);
             RunInternalStateTests();
             string head = $"[Creature] Test du moteur : {passed} réussi(s), {failed} échec(s).";
             if (failed == 0) Debug.Log(head + "\n" + string.Join("\n", report));
@@ -379,6 +380,25 @@ namespace Creature.EditorTools
             Near(p.Output, 1f, "encore allumé juste après");
             Steps(brain, 3);   // 0,14 s > 0,1 s
             Near(p.Output, 0f, "éteint après la durée");
+        }
+
+        static void Wander()
+        {
+            var bd = new BehaviorData
+            {
+                id = "promenade", name = "promenade",
+                nodes = new[] { N("cap", "wander", ("dureeMin", 1f), ("dureeMax", 1f), ("virageMin", 0.5f), ("virageMax", 0.5f)), N("move", "move", ("activation", 1f)) },
+                wires = new[] { W("cap", "move", "angle") }
+            };
+            var brain = Brain(new[] { bd });
+            Steps(brain, 2);
+            var cap = brain.Find("promenade").Node("cap");
+            float first = cap.Output;
+            Near(Math.Abs(first), 0.5f, "premier virage de 0,5 rad");
+            Steps(brain, 30);   // 0,6 s < 1 s
+            Near(cap.Output, first, "cap gardé pendant la ligne droite");
+            Steps(brain, 30);   // 1,2 s > 1 s
+            Check(Math.Abs(cap.Output - first) > 0.4f, "nouveau virage après la durée");
         }
     }
 }
