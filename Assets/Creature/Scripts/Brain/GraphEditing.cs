@@ -304,13 +304,23 @@ namespace Creature.Brain
                 }
                 case TargetKind.InhibitOutput:
                 {
-                    if (!intensity) return "L'inhibition attend une intensité (Activation ou Valeur), pas " + TypeLabel(st) + ".";
+                    // Une commande (sortie d'action d'un comportement) peut inhiber la sortie d'un autre comportement,
+                    // comme dans la subsomption : « quand Éviter veut se déplacer, Explorer ne se déplace pas ».
+                    // Son intensité est alors l'activation de l'action. Le moteur sait l'exécuter vers un comportement,
+                    // pas (encore) vers un état interne ni un sélecteur / combinateur.
+                    bool actionCmd = st.StartsWith("cmd:") && brain.FindResolver(from.Instance) == null;
+                    if (!intensity && !actionCmd) return "L'inhibition attend une intensité (Activation ou Valeur) ou la commande d'un comportement, pas " + TypeLabel(st) + ".";
                     if (brain.FindState(to.Instance) != null)
                     {
+                        if (!intensity) return "Un état interne ne peut être inhibé que par une intensité (Activation ou Valeur).";
                         if (to.Node != StateRuntime.ValueOut && to.Node != StateRuntime.HighOut) return "L'inhibition agit sur une sortie.";
                         break;
                     }
-                    if (brain.FindResolver(to.Instance) != null) break;
+                    if (brain.FindResolver(to.Instance) != null)
+                    {
+                        if (!intensity) return "Un sélecteur / combinateur ne peut être inhibé que par une intensité (Activation ou Valeur).";
+                        break;
+                    }
                     var tb = brain.Find(to.Instance);
                     if (tb == null) return "Cible inconnue.";
                     if (to.Node != BrainRuntime.ActivationNode)

@@ -26,6 +26,7 @@ namespace Creature.EditorTools
             Try("Entrée sans câble : valeur interne", InternalDefault);
             Try("Inhibition : bloque la sortie, ne remplace rien", Inhibition);
             Try("Inhibition de la sortie Activation", InhibitActivation);
+            Try("Inhibition par la commande d'un autre comportement", InhibitByCommand);
             Try("Reset : déclenché une fois par franchissement du seuil", ResetOnRisingEdge);
             Try("Couche motrice : une action non câblée n'agit pas", MotorWiring);
             Try("Migration : ancien format, même fonctionnement", Migration);
@@ -160,6 +161,20 @@ namespace Creature.EditorTools
             Check(p != null && p.Blocked == BlockState.Inhibited, "la commande du récepteur doit être bloquée");
             Near(p.Values[0], 0.3f, "l'inhibition ne remplace pas la valeur");
             Check(b.Commands["move"].Active, "la commande de l'émetteur passe toujours");
+        }
+
+        static void InhibitByCommand()
+        {
+            var b = Brain(new[] { Emitter("a", 1.2f, 1f), Receiver("r", 0.3f) });
+            var E = new Func<string, string, GraphEditing.Endpoint>((i, n) => new GraphEditing.Endpoint(i, n));
+            Check(GraphEditing.CanConnect(b, E("a", "move"), E("r", "move"), GraphEditing.TargetKind.InhibitOutput) == null, "une commande peut inhiber la sortie d'un autre comportement");
+            var d = GraphEditing.AddCable(b, E("a", "move"), E("r", "move"), GraphEditing.TargetKind.InhibitOutput, out string err);
+            Check(d != null, "câble créé : " + err);
+            b = new BrainRuntime(b.Data, id => id == "a" ? Emitter("a", 1.2f, 1f) : id == "r" ? Receiver("r", 0.3f) : null, 1);
+            Check(b.Errors.Count == 0, "erreurs : " + string.Join(" ; ", b.Errors));
+            Steps(b, 3);
+            var p = Prop(b, "r");
+            Check(p != null && p.Blocked == BlockState.Inhibited, "la commande du récepteur doit être bloquée par la commande de l'émetteur");
         }
 
         static void InhibitActivation()

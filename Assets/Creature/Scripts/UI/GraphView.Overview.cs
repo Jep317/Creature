@@ -1213,7 +1213,7 @@ namespace Creature.UI
                 var a = SockCenter(dragSock);
                 float mx = Mathf.Max(a.x + 16f, (a.x + dragPoint.x) * 0.5f);
                 var pts = new List<Vector2> { a, new Vector2(mx, a.y), new Vector2(mx, dragPoint.y), dragPoint };
-                var col = hoverSock == null ? HudView.DimText : hoverError == null ? COk : CInhibit;
+                var col = hoverSock == null || hoverError != null ? HudView.DimText : COk;   // refusé : gris (le rouge est la couleur des inhibitions)
                 StrokePolyline(p, pts, col, 2f, new[] { 5f, 4f }, 0f);
             }
         }
