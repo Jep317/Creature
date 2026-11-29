@@ -18,6 +18,10 @@ namespace Creature.UI
         const float BHead = 44f;        // bandeau (nom, catégorie, état, activation)
         const float BRow = 24f;         // hauteur d'une ligne de connecteur
         const float Grid = 8f;          // pas de la grille de routage
+        // Bras de connexion des blocs du cerveau : chaque entrée et chaque sortie sort du bloc par un court bras
+        // portant son point de contrôle. Sortie : bord → − (inhibition, carré) → prise ; entrée : prise → S (suppression, losange) → bord.
+        const float Stub = 32f;         // longueur du bras (la prise est au bout)
+        const float Gate = 16f;         // position du point de contrôle sur le bras (multiple de Grid : le câble y arrive à la verticale)
 
         // ---------- Couleurs ----------
         static readonly Color CNormal = new Color(0.76f, 0.79f, 0.85f);
@@ -101,6 +105,8 @@ namespace Creature.UI
             public Label Value;
             public VisualElement Band;
             public Label Text;
+            public VisualElement ArmIn, ArmOut;  // bras : côté bloc / côté prise
+            public Sock Ctl;                     // point de contrôle (− d'une sortie, S d'une entrée)
         }
 
         sealed class OvBlock
@@ -128,6 +134,7 @@ namespace Creature.UI
             public bool IsOutput;
             public GraphEditing.TargetKind Kind;    // pour une prise d'arrivée
             public Color Base;
+            public Label Sym;
         }
 
         sealed class OvCable
@@ -216,7 +223,8 @@ namespace Creature.UI
         void BuildOverview()
         {
             hint.text = "Tirer depuis une prise de sortie (à droite d'un bloc) et relâcher sur une prise compatible : " +
-                        "entrée = connexion normale, S = suppression (remplace l'entrée), − à gauche d'une sortie = inhibition (bloque la sortie), " +
+                        "rond = connexion normale ; carré − posé sur le bras d'une sortie (à droite) = inhibition (cette sortie n'est plus transmise) ; " +
+                        "losange S posé sur le bras d'une entrée (à gauche) = suppression (la valeur reçue remplace celle de l'entrée) ; " +
                         "↺ du bandeau = reset, ↑ du bandeau = influence d'activation (graduelle). Glisser un bloc par son bandeau. Clic sur un câble ou un bloc : inspecteur. " +
                         "« + Bloc » : comportements, états internes, sélecteurs et combinateurs. Les catégories n'imposent aucune priorité.";
             ovBlocks.Clear(); ovById.Clear(); ovCables.Clear(); ovSocks.Clear();
@@ -255,7 +263,6 @@ namespace Creature.UI
                 var ob = new OvBlock { Id = b.Instance, B = b };
                 bool senses = false;
                 foreach (var n in b.Nodes) if (n.Def.Type == "sense") senses = true;
-                if (senses) ob.Rows.Add(new OvRow { Key = "@sens", Label = "Capteurs", IsSensor = true });
                 var ins = new List<NodeRuntime>();
                 var outs = new List<NodeRuntime>();
                 foreach (var n in b.Nodes)
@@ -265,7 +272,10 @@ namespace Creature.UI
                 }
                 ins.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
                 outs.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
+                if (senses || ins.Count > 0) ob.Rows.Add(new OvRow { Key = "@section:in", Label = "Entrées", IsSection = true, H = 16f });
+                if (senses) ob.Rows.Add(new OvRow { Key = "@sens", Label = "Capteurs", IsSensor = true });
                 foreach (var n in ins) ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsInput = true, Node = n, Type = NodeLibrary.PortType(n.Data) });
+                ob.Rows.Add(new OvRow { Key = "@section:out", Label = "Sorties", IsSection = true, H = 16f });
                 foreach (var n in outs)
                     ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsOutput = true, Node = n, Type = n.Def.IsAction ? "cmd:" + n.Def.Channel : NodeLibrary.PortType(n.Data) });
                 ob.Rows.Add(new OvRow { Key = BrainRuntime.ActivationNode, Label = "Activation", IsOutput = true, Type = "act" });
@@ -347,7 +357,7 @@ namespace Creature.UI
                 var saved = GraphEditing.FindLayout(data, ob.Id);
                 if (saved != null) { ob.Pos = new Vector2(saved.x, saved.y); continue; }
                 bool left = k++ % 2 == 0;
-                ob.Pos = new Vector2(left ? 320f : 624f, left ? colY0 : colY1);
+                ob.Pos = new Vector2(left ? 320f : 672f, left ? colY0 : colY1);
                 if (left) colY0 += Snap(ob.H + 56f); else colY1 += Snap(ob.H + 56f);
             }
             float maxRight = 0f, maxBottom = 0f;
@@ -522,24 +532,37 @@ namespace Creature.UI
                     r.Text = AbsText(box, r.Label, 14f, cy - 7f, BW - 100f, 14f, 10, false, HudView.TextColor);
                     r.Value = AbsText(box, "", BW - 90f, cy - 7f, 76f, 14f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
                     if (ob.Inner)
-                        AddSocket(ob, r.Key, new Vector2(0f, cy + o), "−", CInhibit, false, GraphEditing.TargetKind.InhibitOutput, 12f, true,
-                                  "Inhibition de la sortie « " + r.Label + " » : tant qu'elle est active, cette sortie est bloquée");
-                    AddSocket(ob, r.Key, new Vector2(BW, cy + o), null, CNormal, true, default, 11f, false,
+                    {
+                        // bord → − → prise : l'inhibition se pose SUR la sortie, entre le bloc et sa prise
+                        r.ArmIn = Arm(box, BW, BW + Gate, cy + o);
+                        r.ArmOut = Arm(box, BW + Gate, BW + Stub, cy + o);
+                        r.Ctl = AddSocket(ob, r.Key, new Vector2(BW + Gate, cy + o), "−", CInhibit, false, GraphEditing.TargetKind.InhibitOutput, 12f, true,
+                                  "Inhibition de la sortie « " + r.Label + " » : tant qu'elle est active, cette sortie n'est plus transmise " +
+                                  "(le comportement continue de tourner). Le câble d'inhibition arrive ici par le haut ou le bas.");
+                    }
+                    AddSocket(ob, r.Key, new Vector2(ob.Inner ? BW + Stub : BW, cy + o), null, CNormal, true, default, 11f, false,
                               "Sortie « " + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ") : tirer vers une prise compatible");
                 }
                 else if (r.IsInput)
                 {
                     bool motor = ob.Id == BrainRuntime.MotorId;
                     bool cmdIn = motor || ob.R != null;
-                    float tx = cmdIn ? 14f : 30f;
-                    r.Text = AbsText(box, r.Label, tx, cy - 7f, BW - tx - 84f, 14f, 10, false, HudView.TextColor);
+                    r.Text = AbsText(box, r.Label, 14f, cy - 7f, BW - 98f, 14f, 10, false, HudView.TextColor);
                     r.Value = AbsText(box, "", BW - 96f, cy - 7f, 84f, 14f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
-                    AddSocket(ob, r.Key, new Vector2(0f, cy + o), null, CNormal, false,
+                    float sx = ob.Inner ? -Stub : 0f;
+                    if (ob.Inner)
+                    {
+                        // prise → S → bord : la suppression se pose SUR l'entrée, entre sa prise et le bloc
+                        r.ArmOut = Arm(box, -Stub, cmdIn ? 0f : -Gate, cy + o);
+                        if (!cmdIn) r.ArmIn = Arm(box, -Gate, 0f, cy + o);
+                    }
+                    AddSocket(ob, r.Key, new Vector2(sx, cy + o), null, CNormal, false,
                               motor ? GraphEditing.TargetKind.Motor : ob.R != null ? GraphEditing.TargetKind.Proposal : GraphEditing.TargetKind.Input, 11f, false,
                               (motor ? "Canal « " : ob.R != null ? "Propositions à résoudre « " : "Entrée « ") + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ")");
                     if (!cmdIn)
-                        AddSocket(ob, r.Key, new Vector2(19f, cy + o), "S", CSuppress, false, GraphEditing.TargetKind.SuppressInput, 13f, true,
-                                  "Suppression de l'entrée « " + r.Label + " » : la valeur reçue ici remplace celle que l'entrée recevait");
+                        r.Ctl = AddSocket(ob, r.Key, new Vector2(-Gate, cy + o), "S", CSuppress, false, GraphEditing.TargetKind.SuppressInput, 11f, true,
+                                  "Suppression de l'entrée « " + r.Label + " » : tant qu'elle est active, la valeur apportée ici REMPLACE celle que l'entrée recevait. " +
+                                  "Le comportement continue de tourner avec cette nouvelle valeur. Le câble de suppression arrive ici par le haut ou le bas.");
                 }
             }
 
@@ -566,7 +589,7 @@ namespace Creature.UI
                 var d = (Vector2)e.position - dragPointerStart;
                 if (!dragBlockMoved && d.magnitude < 4f) return;
                 dragBlockMoved = true;
-                var np = new Vector2(Mathf.Max(8f, Snap(dragBlockStart.x + d.x)), Mathf.Max(8f, Snap(dragBlockStart.y + d.y)));
+                var np = new Vector2(Mathf.Max(ob.Inner ? 8f + Stub : 8f, Snap(dragBlockStart.x + d.x)), Mathf.Max(8f, Snap(dragBlockStart.y + d.y)));
                 if (np == ob.Pos) return;
                 ob.Pos = np;
                 box.style.left = np.x; box.style.top = np.y;
@@ -640,20 +663,69 @@ namespace Creature.UI
                 updaters.Add(() => SetBorder(box, ob.Id == selectedBlock ? Selected : Off));
         }
 
+        /// <summary>Bras d'un connecteur (trait horizontal de x0 à x1, mesurés depuis le bord gauche du bloc).</summary>
+        static VisualElement Arm(VisualElement box, float x0, float x1, float y)
+        {
+            var e = Abs(box, x0 - 1f, y - 1.75f, x1 - x0, 1.5f);
+            e.pickingMode = PickingMode.Ignore;
+            e.style.backgroundColor = ArmColor;
+            return e;
+        }
+
+        static readonly Color ArmColor = new Color(0.55f, 0.58f, 0.65f, 0.8f);
+
+        /// <summary>
+        /// État visible du bras d'un connecteur. Sortie inhibée : carré − plein, bras coupé après lui (rien n'est transmis).
+        /// Entrée supprimée : losange S plein, le bras qui entre dans le bloc prend la couleur de la suppression
+        /// (la valeur de remplacement), celui qui vient de la prise s'efface (la valeur d'origine n'entre plus).
+        /// </summary>
+        static void UpdateArm(OvRow r, bool on, bool blocked)
+        {
+            var col = r.IsInput ? CSuppress : CInhibit;
+            if (r.Ctl != null)
+            {
+                r.Ctl.El.style.backgroundColor = on ? col : CBlock;
+                if (r.Ctl.Sym != null) r.Ctl.Sym.style.color = on ? CBlock : col;
+            }
+            if (r.IsOutput)
+            {
+                if (r.ArmIn != null) r.ArmIn.style.backgroundColor = on && blocked ? col : ArmColor;
+                if (r.ArmOut != null) r.ArmOut.style.opacity = on ? 0.15f : 1f;
+            }
+            else
+            {
+                if (r.ArmIn != null) r.ArmIn.style.backgroundColor = on ? col : ArmColor;
+                if (r.ArmOut != null) r.ArmOut.style.opacity = on ? 0.25f : 1f;
+            }
+        }
+
         Sock AddSocket(OvBlock ob, string node, Vector2 center, string symbol, Color c, bool output, GraphEditing.TargetKind kind, float size, bool square, string tip)
         {
+            // formes : rond = données, carré − = inhibition (sur une sortie), losange S = suppression (sur une entrée)
+            bool gate = symbol == "−" && kind == GraphEditing.TargetKind.InhibitOutput;
+            bool diamond = symbol == "S";
             var el = Abs(ob.Box, center.x - 1f - size / 2f, center.y - 1f - size / 2f, size, size);
-            HudView.Radius(el, square && symbol == "S" ? 3f : size / 2f);
+            HudView.Radius(el, gate || diamond ? 2f : size / 2f);
             Border(el, 1.5f, c);
             el.style.backgroundColor = CBlock;
             el.pickingMode = PickingMode.Position;
             el.tooltip = tip;
+            if (diamond) el.style.rotate = new Rotate(new Angle(45f, AngleUnit.Degree));
+            Label sym = null;
             if (symbol != null)
             {
-                var t = AbsText(el, symbol, -2f, -2f, size, size, symbol == "S" ? 9 : 11, true, c, TextAnchor.MiddleCenter);
-                t.style.left = -1.5f; t.style.top = -1.5f;
+                if (diamond)
+                {
+                    // le texte ne tourne pas avec le losange : il est posé par-dessus, dans le bloc
+                    sym = AbsText(ob.Box, symbol, center.x - 1f - size / 2f, center.y - 1f - size / 2f, size, size, 9, true, c, TextAnchor.MiddleCenter);
+                }
+                else
+                {
+                    sym = AbsText(el, symbol, -2f, -2f, size, size, 11, true, c, TextAnchor.MiddleCenter);
+                    sym.style.left = -1.5f; sym.style.top = -1.5f;
+                }
             }
-            var s = new Sock { El = el, Block = ob, Node = node, IsOutput = output, Kind = kind, Base = c };
+            var s = new Sock { El = el, Block = ob, Node = node, IsOutput = output, Kind = kind, Base = c, Sym = sym };
             el.userData = s;
             ovSocks.Add(s);
             if (!output)
@@ -832,6 +904,15 @@ namespace Creature.UI
         {
             string sym = CableSymbol(c.Kind);
             var col = CableColor(c.Kind);
+            if (ToControl(c))
+            {
+                // le point de contrôle porte déjà le symbole : pas de pastille, on y note qui agit dessus
+                sym = null;
+                var kind = c.ToSuppress ? GraphEditing.TargetKind.SuppressInput : GraphEditing.TargetKind.InhibitOutput;
+                foreach (var so in ovSocks)
+                    if (so.Block == c.To && so.Node == c.ToKey && so.Kind == kind)
+                        so.El.tooltip += "\n" + (c.ToSuppress ? "Remplacée par : " : "Inhibée par : ") + EndpointName(c.From, c.FromKey);
+            }
             if (sym != null)
             {
                 c.Marker = Abs(nodeLayer, 0f, 0f, 15f, 15f);
@@ -852,14 +933,54 @@ namespace Creature.UI
         Vector2 StartOf(OvCable c)
         {
             int i = c.From.IndexOf(c.FromKey);
-            return new Vector2(c.From.Pos.x + BW, c.From.RowY(Mathf.Max(0, i)));
+            return new Vector2(c.From.Pos.x + BW + (c.From.Inner ? Stub : 0f), c.From.RowY(Mathf.Max(0, i)));
+        }
+
+        /// <summary>Le câble arrive-t-il sur un point de contrôle (− d'une sortie ou S d'une entrée) ?</summary>
+        static bool ToControl(OvCable c) => !c.ToHeader && c.ToKey != null && c.To.Inner && (c.ToSuppress || (c.Kind == "inhibit" && IsOutputRow(c.To, c.ToKey)));
+
+        static bool IsOutputRow(OvBlock ob, string key) { int i = ob.IndexOf(key); return i >= 0 && ob.Rows[i].IsOutput; }
+
+        /// <summary>
+        /// Un câble d'inhibition ou de suppression arrive sur son point de contrôle à la verticale, par le côté
+        /// (haut ou bas du bloc) où il croise le moins d'autres points de contrôle. Vrai : par le haut.
+        /// </summary>
+        static bool ControlFromAbove(OvCable c)
+        {
+            int i = c.To.IndexOf(c.ToKey);
+            bool output = c.To.Rows[i].IsOutput;
+            int above = 0, below = 0;
+            for (int k = 0; k < c.To.Rows.Count; k++)
+            {
+                var r = c.To.Rows[k];
+                if (k == i || (output ? !r.IsOutput : !r.IsInput)) continue;
+                if (k < i) above++; else below++;
+            }
+            return above <= below;
         }
 
         Vector2 EndOf(OvCable c)
         {
-            if (c.ToHeader || c.ToKey == null) return new Vector2(c.To.Pos.x, c.To.Pos.y + HeaderY(c.Kind));
-            int i = c.To.IndexOf(c.ToKey);
-            return new Vector2(c.To.Pos.x, c.To.RowY(Mathf.Max(0, i)));
+            var t = c.To;
+            if (c.ToHeader || c.ToKey == null) return new Vector2(t.Pos.x, t.Pos.y + HeaderY(c.Kind));
+            int i = t.IndexOf(c.ToKey);
+            float y = t.RowY(Mathf.Max(0, i));
+            if (ToControl(c))
+            {
+                float half = c.ToSuppress ? 8f : 7f;   // demi-hauteur du losange / du carré
+                return new Vector2(c.ToSuppress ? t.Pos.x - Gate : t.Pos.x + BW + Gate, y + (ControlFromAbove(c) ? -half : half));
+            }
+            if (i >= 0 && t.Rows[i].IsInput && t.Inner) return new Vector2(t.Pos.x - Stub, y);
+            return new Vector2(t.Pos.x, y);
+        }
+
+        /// <summary>Point d'approche (sur la grille) d'où le câble rejoint son extrémité.</summary>
+        Vector2 EntryOf(OvCable c, Vector2 end)
+        {
+            if (ToControl(c))
+                return new Vector2(end.x, ControlFromAbove(c) ? c.To.Pos.y - 16f : c.To.Pos.y + c.To.H + 16f);
+            // à gauche d'un bloc du cerveau, la marge des bras est réservée
+            return new Vector2(end.x - (c.To.Inner && Mathf.Abs(end.x - c.To.Pos.x) < 1f ? 48f : 32f), end.y);
         }
 
         bool Visible(OvCable c) => !hiddenKinds.Contains(c.Kind);
@@ -870,7 +991,7 @@ namespace Creature.UI
             string[] order = { "motor", "normal", "perception", "inhibit", "suppress", "reset", "modulate", "excite" };
             foreach (var k in order)
                 foreach (var c in ovCables)
-                    if (c.Kind == k && Visible(c)) { c.Pts = router.Route(StartOf(c), EndOf(c)); router.Mark(c.Pts); }
+                    if (c.Kind == k && Visible(c)) { var e = EndOf(c); c.Pts = router.Route(StartOf(c), e, EntryOf(c, e)); router.Mark(c.Pts); }
             foreach (var c in ovCables) PlaceDecor(c);
             cableLayer?.MarkDirtyRepaint();
         }
@@ -880,7 +1001,7 @@ namespace Creature.UI
             var router = new Router(ovCanvasSize, ovBlocks);
             foreach (var c in ovCables) if (Visible(c) && c.From != ob && c.To != ob) router.Mark(c.Pts);
             foreach (var c in ovCables)
-                if (Visible(c) && (c.From == ob || c.To == ob)) { c.Pts = router.Route(StartOf(c), EndOf(c)); router.Mark(c.Pts); PlaceDecor(c); }
+                if (Visible(c) && (c.From == ob || c.To == ob)) { var e = EndOf(c); c.Pts = router.Route(StartOf(c), e, EntryOf(c, e)); router.Mark(c.Pts); PlaceDecor(c); }
             cableLayer.MarkDirtyRepaint();
         }
 
@@ -999,9 +1120,13 @@ namespace Creature.UI
             return ("Actif" + flags, HudView.Accent);
         }
 
+        readonly HashSet<(OvBlock, string, bool)> liveCtl = new HashSet<(OvBlock, string, bool)>();
+
         void UpdateOverview()
         {
             var brain = sim.Brain;
+            liveCtl.Clear();
+            foreach (var c in ovCables) if (ToControl(c) && CableLive(c)) liveCtl.Add((c.To, c.ToKey, c.ToSuppress));
             foreach (var ob in ovBlocks)
             {
                 foreach (var r in ob.Rows)
@@ -1079,6 +1204,8 @@ namespace Creature.UI
                     r.Value.text = v;
                     r.Value.style.color = vc;
                     r.Band.style.backgroundColor = band;
+                    if (r.ArmIn != null || r.ArmOut != null)
+                        UpdateArm(r, liveCtl.Contains((ob, r.Key, r.IsInput)) || (r.IsInput && vc == CSuppress), v == "bloquée");
                 }
             }
             if (dragSock == null)
@@ -1162,7 +1289,7 @@ namespace Creature.UI
                 }
                 if (n == 0) continue;
                 var col = GroupColor(g);
-                var z = Abs(zoneLayer, x0 - 16f, y0 - 30f, x1 - x0 + 32f, y1 - y0 + 46f);
+                var z = Abs(zoneLayer, x0 - 16f - Stub, y0 - 30f, x1 - x0 + 32f + 2f * Stub, y1 - y0 + 46f);   // les bras des connecteurs restent dans la zone
                 z.pickingMode = PickingMode.Ignore;
                 z.style.backgroundColor = new Color(col.r, col.g, col.b, 0.06f);
                 HudView.Radius(z, 12);
@@ -1195,14 +1322,28 @@ namespace Creature.UI
                     StrokePolyline(p, c.Pts, col, w, Dash(c.Kind), 0f);
                     if (live && c.Kind != "perception" && Related(c))
                         StrokePolyline(p, c.Pts, new Color(1f, 1f, 1f, 0.55f), 1.6f, new[] { 1.5f, 12f }, -t * 40f);
-                    if (CableSymbol(c.Kind) == null && c.Kind != "perception")
+                    var e = c.Pts[c.Pts.Count - 1];
+                    var dir = e - c.Pts[c.Pts.Count - 2];
+                    dir = dir.sqrMagnitude > 0.01f ? dir.normalized : Vector2.right;
+                    var nrm = new Vector2(-dir.y, dir.x);
+                    if (ToControl(c) && c.Kind == "inhibit")
                     {
-                        var e = c.Pts[c.Pts.Count - 1];
+                        // ⊣ : barre d'arrêt posée sur le carré de la sortie
+                        p.strokeColor = col;
+                        p.lineWidth = 2.6f;
+                        p.BeginPath();
+                        p.MoveTo(e - dir * 1.5f - nrm * 7f);
+                        p.LineTo(e - dir * 1.5f + nrm * 7f);
+                        p.Stroke();
+                    }
+                    else if ((CableSymbol(c.Kind) == null || ToControl(c)) && c.Kind != "perception")
+                    {
+                        // flèche : la valeur entre (dans une prise, ou dans le losange S où elle remplace l'entrée)
                         p.fillColor = col;
                         p.BeginPath();
-                        p.MoveTo(e + new Vector2(-9f, -4f));
-                        p.LineTo(e + new Vector2(-2f, 0f));
-                        p.LineTo(e + new Vector2(-9f, 4f));
+                        p.MoveTo(e - dir * 9f - nrm * 4f);
+                        p.LineTo(e - dir * 2f);
+                        p.LineTo(e - dir * 9f + nrm * 4f);
                         p.ClosePath();
                         p.Fill();
                     }
@@ -1221,7 +1362,7 @@ namespace Creature.UI
         Vector2 SockCenter(Sock s)
         {
             int i = s.Block.IndexOf(s.Node ?? BrainRuntime.ActivationNode);
-            return new Vector2(s.Block.Pos.x + (s.IsOutput ? BW : 0f), s.Node == null && !s.IsOutput ? s.Block.Pos.y + HeaderY(KindForTarget(s)) : s.Block.RowY(Mathf.Max(0, i)));
+            return new Vector2(s.Block.Pos.x + (s.IsOutput ? BW + (s.Block.Inner ? Stub : 0f) : 0f), s.Node == null && !s.IsOutput ? s.Block.Pos.y + HeaderY(KindForTarget(s)) : s.Block.RowY(Mathf.Max(0, i)));
         }
 
         static float[] Dash(string kind)
@@ -1361,7 +1502,8 @@ namespace Creature.UI
                 from = new int[gw * gh * 4];
                 foreach (var b in blocks)
                 {
-                    int x0 = Mathf.Max(0, Mathf.FloorToInt((b.Pos.x - 12f) / Grid)), x1 = Mathf.Min(gw - 1, Mathf.CeilToInt((b.Pos.x + BW + 12f) / Grid));
+                    float mx = b.Inner ? Stub + 4f : 12f;   // les bras des blocs du cerveau ne sont pas traversés
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt((b.Pos.x - mx) / Grid)), x1 = Mathf.Min(gw - 1, Mathf.CeilToInt((b.Pos.x + BW + mx) / Grid));
                     int y0 = Mathf.Max(0, Mathf.FloorToInt((b.Pos.y - 12f) / Grid)), y1 = Mathf.Min(gh - 1, Mathf.CeilToInt((b.Pos.y + b.H + 12f) / Grid));
                     for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) blocked[y * gw + x] = true;
                 }
@@ -1370,13 +1512,18 @@ namespace Creature.UI
             int Cx(float x) => Mathf.Clamp(Mathf.RoundToInt(x / Grid), 0, gw - 1);
             int Cy(float y) => Mathf.Clamp(Mathf.RoundToInt(y / Grid), 0, gh - 1);
 
-            public List<Vector2> Route(Vector2 a, Vector2 b)
+            /// <summary>Chemin orthogonal de a à b, qui rejoint b depuis le point d'approche "entry".</summary>
+            public List<Vector2> Route(Vector2 a, Vector2 b, Vector2 entry)
             {
-                int sx = Cx(a.x + 16f), sy = Cy(a.y), tx = Cx(b.x - 32f), ty = Cy(b.y);
+                int sx = Cx(a.x + 16f), sy = Cy(a.y), tx = Cx(entry.x), ty = Cy(entry.y);
                 var cells = AStar(sx, sy, tx, ty);
                 var pts = new List<Vector2> { a };
                 if (cells != null) foreach (var c in cells) pts.Add(new Vector2((c % gw) * Grid, (c / gw) * Grid));
-                else { float mx = (a.x + b.x) * 0.5f; pts.Add(new Vector2(mx, a.y)); pts.Add(new Vector2(mx, b.y)); }
+                else { float mx = Mathf.Max(a.x + 16f, (a.x + entry.x) * 0.5f); pts.Add(new Vector2(mx, a.y)); pts.Add(new Vector2(mx, entry.y)); pts.Add(new Vector2(entry.x, entry.y)); }
+                // dernière approche : à la verticale (point de contrôle) ou à l'horizontale (prise)
+                var last = pts[pts.Count - 1];
+                bool vertical = Mathf.Abs(entry.x - b.x) < 0.5f;
+                pts.Add(vertical ? new Vector2(b.x, last.y) : new Vector2(last.x, b.y));
                 pts.Add(b);
                 return Simplify(pts);
             }
