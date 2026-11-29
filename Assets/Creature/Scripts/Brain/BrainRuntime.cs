@@ -40,7 +40,7 @@ namespace Creature.Brain
 
         // Connecteurs (port_in / port_out)
         public float Strength = -1f;        // intensité publiée (port_out : -1 = activation du comportement)
-        public float InternalValue;         // port_in : valeur de la logique interne (entrée "defaut")
+        public float InternalValue;         // port_in : valeur de la logique interne (entrée "defaut") ; sense : valeur lue
         public bool ExternalSet;            // port_in : un câble actif fournit la valeur ce pas-ci
         public bool ExternalSuppressed;     //   ... et c'est une suppression
         public float ExternalValue, ExternalStrength;
@@ -951,7 +951,7 @@ namespace Creature.Brain
 
             // Suppression : la valeur de la source remplace celle de l'entrée visée.
             if (l.TargetNode == null) l.Target.Blocked = BlockState.Suppressed; // ancien format : comportement entier
-            else if (l.TargetNode.Def.IsPortIn && l.TargetInput < 0)
+            else if ((l.TargetNode.Def.IsPortIn || l.TargetNode.Def.Type == "sense") && l.TargetInput < 0)
             {
                 var t = l.TargetNode;
                 if (t.ExternalSuppressed && t.ExternalStrength >= s) return; // plusieurs suppressions : la plus forte

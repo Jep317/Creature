@@ -92,8 +92,13 @@ namespace Creature.Brain
             var noneF = new float[0];
 
             // --- Perceptions et sources ---
-            Add(Def("sense", "Perception", NodeCategory.Perception, none, noneF,
-                (n, c) => c.Board.Get(n.Data.signal)));
+            // Une lecture est une entrée du comportement : une suppression peut remplacer sa valeur
+            // (pour ce comportement seulement ; le signal lui-même ne change pas).
+            Add(Def("sense", "Perception", NodeCategory.Perception, none, noneF, (n, c) =>
+            {
+                n.InternalValue = c.Board.Get(n.Data.signal);
+                return n.ExternalSuppressed ? n.ExternalValue : n.InternalValue;
+            }));
             // Pertinence du comportement lui-même (activation graduelle reçue par les câbles ↑ ; 1 sans influence).
             Add(Def("pertinence", "Pertinence du comportement", NodeCategory.Source, none, noneF,
                 (n, c) => n.Behavior.Pertinence));

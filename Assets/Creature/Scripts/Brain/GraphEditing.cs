@@ -225,8 +225,7 @@ namespace Creature.Brain
         /// <summary>Type de signal d'une sortie : "act", "val", "dir" ou "cmd:canal". Null si ce n'est pas une sortie.</summary>
         public static string OutputType(BrainRuntime brain, Endpoint e)
         {
-            if (e.Instance == BrainRuntime.PerceptionId)
-                return e.Node != null && e.Node.Contains("angle") ? "dir" : "val";
+            if (e.Instance == BrainRuntime.PerceptionId) return SenseType(e.Node);
             if (brain.FindState(e.Instance) != null)
                 return e.Node == StateRuntime.HighOut ? "act" : string.IsNullOrEmpty(e.Node) || e.Node == StateRuntime.ValueOut ? "val" : null;
             var rs = brain.FindResolver(e.Instance);
@@ -241,13 +240,21 @@ namespace Creature.Brain
             return null;
         }
 
-        /// <summary>Type attendu par une entrée (nœud port_in).</summary>
+        /// <summary>Type d'un signal de perception : une direction si son nom contient "angle", sinon une valeur.</summary>
+        public static string SenseType(string signal) => signal != null && signal.Contains("angle") ? "dir" : "val";
+
+        /// <summary>Type attendu par une entrée (nœud port_in, ou lecture de capteur, que seule une suppression peut viser).</summary>
         public static string InputType(BrainRuntime brain, Endpoint e)
         {
             var b = brain.Find(e.Instance);
             var n = b?.Node(e.Node);
-            return n != null && n.Def.IsPortIn ? NodeLibrary.PortType(n.Data) : null;
+            if (n == null) return null;
+            if (n.Def.IsPortIn) return NodeLibrary.PortType(n.Data);
+            if (n.Def.Type == "sense") return SenseType(n.Data.signal);
+            return null;
         }
+
+        static bool IsReading(BrainRuntime brain, Endpoint e) => brain.Find(e.Instance)?.Node(e.Node)?.Def.Type == "sense";
 
         static bool Compatible(string src, string dst) => src == dst || (dst == "val" && src == "act");
 
@@ -299,6 +306,8 @@ namespace Creature.Brain
                 {
                     string dt = InputType(brain, to);
                     if (dt == null) return "Ce connecteur n'est pas une entrée.";
+                    if (kind == TargetKind.Input && IsReading(brain, to))
+                        return "Cette lecture reçoit déjà sa perception. Pour remplacer sa valeur, relâcher sur son losange S (suppression).";
                     if (!Compatible(st, dt)) return "Types incompatibles : l'entrée attend " + TypeLabel(dt) + ", la sortie donne " + TypeLabel(st) + ".";
                     break;
                 }

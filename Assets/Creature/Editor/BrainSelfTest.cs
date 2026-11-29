@@ -24,6 +24,7 @@ namespace Creature.EditorTools
             Try("Câble normal : la valeur arrive sur l'entrée", NormalCable);
             Try("Suppression : remplace l'entrée et passe avant un câble normal", Suppression);
             Try("Entrée sans câble : valeur interne", InternalDefault);
+            Try("Suppression d'une lecture de capteur : la valeur reçue remplace la lecture", SuppressReading);
             Try("Inhibition : bloque la sortie, ne remplace rien", Inhibition);
             Try("Inhibition de la sortie Activation", InhibitActivation);
             Try("Inhibition par la commande d'un autre comportement", InhibitByCommand);
@@ -144,6 +145,25 @@ namespace Creature.EditorTools
             var inNode = b.Find("r").Node("in");
             Check(inNode.ExternalSuppressed, "entrée marquée supprimée");
             Check(Prop(b, "r").Blocked == BlockState.None, "la suppression ne doit pas bloquer la sortie");
+        }
+
+        static void SuppressReading()
+        {
+            var reader = new BehaviorData
+            {
+                id = "lect", name = "lect",
+                nodes = new[] { new NodeData { id = "angle", type = "sense", label = "angle", signal = "test.angle" },
+                                N("move", "move", ("activation", 0.5f), ("speed", 1f)) },
+                wires = new[] { W("angle", "move", "angle") }
+            };
+            var b = Brain(new[] { Emitter("s", -2f, 0.8f), reader }, L("suppress", "s", "out", "lect", "angle", 0.15f, 0.3f));
+            Steps(b, 3);
+            Near(Prop(b, "lect").Values[0], -2f, "angle imposé par la suppression de la lecture");
+            Check(b.Find("lect").Node("angle").ExternalSuppressed, "lecture marquée supprimée");
+            Check(Prop(b, "lect").Blocked == BlockState.None, "la suppression ne doit pas bloquer la sortie");
+            var free = Brain(new[] { Emitter("s", -2f, 0f), reader }, L("suppress", "s", "out", "lect", "angle", 0.15f, 0.3f));
+            Steps(free, 3);
+            Near(Prop(free, "lect").Values[0], 0f, "sous le seuil : la lecture n'est pas remplacée");
         }
 
         static void InternalDefault()

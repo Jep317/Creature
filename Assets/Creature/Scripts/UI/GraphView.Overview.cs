@@ -93,6 +93,7 @@ namespace Creature.UI
             public string Key;          // id du nœud, "@activation" ou "@sens"
             public string Label;
             public bool IsInput, IsOutput, IsSensor;
+            public bool IsReading;      // entrée = lecture de capteur (nœud Perception) : alimentée par sa perception
             public bool IsInfo;
             public bool IsSection;      // titre de famille (Perceptions)
             public float H = BRow;      // hauteur de la ligne (multiple de 8 ; 24 ou 40 pour une ligne à prise)
@@ -273,7 +274,12 @@ namespace Creature.UI
                 ins.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
                 outs.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
                 if (senses || ins.Count > 0) ob.Rows.Add(new OvRow { Key = "@section:in", Label = "Entrées", IsSection = true, H = 16f });
-                if (senses) ob.Rows.Add(new OvRow { Key = "@sens", Label = "Capteurs", IsSensor = true });
+                // chaque lecture de capteur est une entrée du comportement (une suppression peut la remplacer)
+                var reads = new List<NodeRuntime>();
+                foreach (var n in b.Nodes) if (n.Def.Type == "sense") reads.Add(n);
+                reads.Sort((x, y) => x.Data.y.CompareTo(y.Data.y));
+                foreach (var n in reads)
+                    ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsInput = true, IsReading = true, Node = n, Type = GraphEditing.SenseType(n.Data.signal) });
                 foreach (var n in ins) ob.Rows.Add(new OvRow { Key = n.Id, Label = NodeTitle(n), IsInput = true, Node = n, Type = NodeLibrary.PortType(n.Data) });
                 ob.Rows.Add(new OvRow { Key = "@section:out", Label = "Sorties", IsSection = true, H = 16f });
                 foreach (var n in outs)
@@ -319,11 +325,10 @@ namespace Creature.UI
             // Lectures de perception (déduites des nœuds Perception internes)
             foreach (var b in brain.Behaviors)
             {
-                var seen = new HashSet<string>();
                 foreach (var n in b.Nodes)
                 {
-                    if (n.Def.Type != "sense" || string.IsNullOrEmpty(n.Data.signal) || !seen.Add(n.Data.signal)) continue;
-                    ovCables.Add(new OvCable { Kind = "perception", From = SignalBlock(n.Data.signal), FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = "@sens", SenseNode = n, Signal = n.Data.signal });
+                    if (n.Def.Type != "sense" || string.IsNullOrEmpty(n.Data.signal)) continue;
+                    ovCables.Add(new OvCable { Kind = "perception", From = SignalBlock(n.Data.signal), FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = n.Id, SenseNode = n, Signal = n.Data.signal });
                 }
             }
             foreach (var c in ovCables) BuildCableDecor(c);
@@ -558,7 +563,9 @@ namespace Creature.UI
                     }
                     AddSocket(ob, r.Key, new Vector2(sx, cy + o), null, CNormal, false,
                               motor ? GraphEditing.TargetKind.Motor : ob.R != null ? GraphEditing.TargetKind.Proposal : GraphEditing.TargetKind.Input, 11f, false,
-                              (motor ? "Canal « " : ob.R != null ? "Propositions à résoudre « " : "Entrée « ") + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ")");
+                              r.IsReading ? "Lecture de capteur « " + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ") : reçoit la perception " + r.Node.Data.signal +
+                                            ". Pour remplacer sa valeur, brancher une suppression sur le losange S."
+                              : (motor ? "Canal « " : ob.R != null ? "Propositions à résoudre « " : "Entrée « ") + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ")");
                     if (!cmdIn)
                         r.Ctl = AddSocket(ob, r.Key, new Vector2(-Gate, cy + o), "S", CSuppress, false, GraphEditing.TargetKind.SuppressInput, 11f, true,
                                   "Suppression de l'entrée « " + r.Label + " » : tant qu'elle est active, la valeur apportée ici REMPLACE celle que l'entrée recevait. " +
@@ -1189,7 +1196,7 @@ namespace Creature.UI
                         {
                             if (n.ExternalSuppressed) { v = Fmt(r.Type, n.ExternalValue) + " ← S"; band = new Color(CSuppress.r, CSuppress.g, CSuppress.b, 0.14f); vc = CSuppress; }
                             else if (n.ExternalSet) { v = Fmt(r.Type, n.ExternalValue); vc = HudView.TextColor; }
-                            else v = Fmt(r.Type, n.InternalValue) + " int.";
+                            else v = Fmt(r.Type, n.InternalValue) + (r.IsReading ? "" : " int.");
                         }
                         else
                         {
