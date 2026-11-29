@@ -37,6 +37,7 @@ namespace Creature.UI
                     case "danger": what = "danger"; o = 1; break;
                     case "neutre": what = "objet neutre"; o = 2; break;
                     case "individu": what = "individu"; o = 3; break;
+                    case "plante": what = "plante"; o = 3; break;
                     case "objet": what = "objet le plus proche"; o = 4; break;
                     case "nouveau": what = "objet le plus nouveau"; o = 5; break;
                     default: what = p[1]; o = 6; break;

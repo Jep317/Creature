@@ -12,13 +12,16 @@ namespace Creature.Simulation
         public Collider Floor;
         public readonly List<Stimulus> Stimuli = new List<Stimulus>();
         public readonly List<Congener> Congeners = new List<Congener>();
+        public readonly List<Levels.Plant> Plants = new List<Levels.Plant>();
         public Vector3 Spawn = new Vector3(0f, 0f, 0f);
+        public float SpawnYaw = 0f;   // degrés
         public float HalfSize = 10f;
 
-        /// <summary>Fait avancer ce qui bouge seul dans le monde (les autres individus).</summary>
+        /// <summary>Fait avancer ce qui évolue seul dans le monde (les autres individus, la repousse des fruits).</summary>
         public void Step(float dt)
         {
             foreach (var c in Congeners) if (c != null) c.Step(dt);
+            foreach (var p in Plants) if (p != null) p.Step(dt);
         }
 
         public void Destroy()

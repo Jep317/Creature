@@ -1,0 +1,12 @@
+{
+  "id": "niveau2",
+  "order": 2,
+  "name": "Déplacement libre",
+  "description": "Carte sans obstacle, plusieurs plantes avec des fruits. Explorer toute la carte.",
+  "size": { "areaFactor": 0.2 },
+  "layout": "empty",
+  "plants": { "count": 5, "regrowSeconds": 30, "regrowJitter": 0.2, "minSpacing": 4 },
+  "energy": { "initial": 0.8, "drainScale": 0.25, "lethal": true },
+  "fog": { "cell": 0.5, "nearRadius": 2.5 },
+  "success": { "discoveredPercent": 100 }
+}

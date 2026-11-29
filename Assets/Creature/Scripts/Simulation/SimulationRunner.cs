@@ -28,6 +28,10 @@ namespace Creature.Simulation
         public readonly Senses Senses = new Senses();
         public readonly MotorLayer Motor = new MotorLayer();
 
+        /// <summary>Bac à sable (par défaut) ou niveau : construit le monde et observe la partie, sans piloter la créature.</summary>
+        public Creature.Levels.IScenario Scenario { get; private set; } = new Creature.Levels.SandboxScenario();
+        public Creature.Levels.LevelLibrary LevelLib { get; private set; }
+
         public float SimTime { get; private set; }
         public int StepCount { get; private set; }
 
@@ -54,6 +58,8 @@ namespace Creature.Simulation
 #endif
             Library = BrainLibrary.Load();
             foreach (var e in Library.Errors) Debug.LogWarning("[Creature] " + e);
+            LevelLib = Creature.Levels.LevelLibrary.Load();
+            foreach (var e in LevelLib.Errors) Debug.LogWarning("[Creature] " + e);
             // Au lancement : pause, et le dernier cerveau du joueur (ou un premier cerveau pré-rempli,
             // pas encore enregistré). Le menu des cerveaux s'ouvre pour choisir.
             Paused = true;
@@ -117,8 +123,8 @@ namespace Creature.Simulation
                 Destroy(Body.gameObject);
             }
 
-            World = WorldBuilder.Build(Seed, transform);
-            Body = CreatureBody.Create(transform, World.Spawn, 0f, World.Floor);
+            World = Scenario.BuildWorld(Seed, transform);
+            Body = CreatureBody.Create(transform, World.Spawn, World.SpawnYaw, World.Floor);
             Locomotion = new SimpleBipedLocomotion();
             Locomotion.Initialize(Body);
             Inner.Reset();
@@ -132,8 +138,21 @@ namespace Creature.Simulation
 
             Brain = new BrainRuntime(BrainData, Library.GetBehavior, Seed, Inner.Variable);
             foreach (var e in Brain.Errors) Debug.LogWarning("[Creature] " + e);
-            if (cameraRig != null) cameraRig.Target = Body.transform;
+            Scenario.OnRebuilt(this);
+            if (cameraRig != null) { cameraRig.Target = Body.transform; cameraRig.MapHalf = World.HalfSize; }
             BrainChanged?.Invoke();
+            ScenarioChanged?.Invoke();
+        }
+
+        /// <summary>Déclenché après chaque reconstruction du monde (changement de mode, de niveau, de carte...).</summary>
+        public event System.Action ScenarioChanged;
+
+        /// <summary>Passe au bac à sable ou à un niveau (le cerveau courant est gardé ; le monde est reconstruit, en pause).</summary>
+        public void SetScenario(Creature.Levels.IScenario scenario)
+        {
+            Scenario = scenario ?? new Creature.Levels.SandboxScenario();
+            Paused = true;
+            Rebuild();
         }
 
         /// <summary>Recommencer l'expérience avec la composition actuelle.</summary>
@@ -255,10 +274,11 @@ namespace Creature.Simulation
             if (structural) BrainChanged?.Invoke();
         }
 
-        public void TogglePause() => Paused = !Paused;
+        public void TogglePause() { if (!Scenario.Finished) Paused = !Paused; }
 
         public void StepOnce()
         {
+            if (Scenario.Finished) return;
             Paused = true;
             stepOnce = true;
         }
@@ -280,10 +300,10 @@ namespace Creature.Simulation
                 Step();
                 return;
             }
-            if (Paused) return;
+            if (Paused || Scenario.Finished) { Paused = Paused || Scenario.Finished; return; }
             accumulator += Mathf.Min(Time.unscaledDeltaTime, 0.1f) * Speed;
             int guard = 0;
-            while (accumulator >= Dt && guard++ < 16)
+            while (accumulator >= Dt && guard++ < 16 && !Scenario.Finished)
             {
                 accumulator -= Dt;
                 Step();
@@ -303,6 +323,7 @@ namespace Creature.Simulation
             Locomotion.AfterPhysics(Dt);
             SimTime += Dt;
             StepCount++;
+            Scenario.AfterStep(this, Dt);
         }
     }
 }

@@ -26,6 +26,8 @@ namespace Creature.UI
         BehaviorPanel behaviorPanel;
         BubbleView bubble;
         GraphView graphView;
+        LevelPanel levelPanel;
+        Button modeButton, newMapButton;
         readonly Dictionary<string, Button> channelButtons = new Dictionary<string, Button>();
         readonly List<(LinkRuntime link, Label label)> linkLabels = new List<(LinkRuntime, Label)>();
         readonly Dictionary<string, (Label label, VisualElement bar)> signalRows = new Dictionary<string, (Label, VisualElement)>();
@@ -63,6 +65,7 @@ namespace Creature.UI
             BuildLeftPanel();
             BuildRightPanel();
             BuildBottom();
+            levelPanel = new LevelPanel(sim, root);
             graphView = new GraphView(sim, root) { PresetsChanged = () => brainMenu.Refresh() };
             brainMenu = new BrainMenu(sim, root);
 
@@ -150,7 +153,8 @@ namespace Creature.UI
             }
             bar.Add(Spacer(10));
             bar.Add(Btn("Recommencer", () => sim.ResetExperiment()));
-            bar.Add(Btn("Nouvelle arène", () => sim.NewSeed()));
+            newMapButton = Btn("Nouvelle arène", () => sim.NewSeed());
+            bar.Add(newMapButton);
             bubbleButton = Btn("Bulle", () => bubble.Visible = !bubble.Visible);
             bar.Add(bubbleButton);
             brainButton = Btn("Vue cerveau", () => graphView.Toggle());
@@ -159,6 +163,10 @@ namespace Creature.UI
             timeLabel = Text("", 13, false, DimText);
             timeLabel.style.width = 170;
             bar.Add(timeLabel);
+            bar.Add(Spacer(10));
+            modeButton = Btn("", () => levelPanel.ToggleMode());
+            modeButton.tooltip = "Bac à sable (carte entière, sans fin) ou mode Niveaux (brouillard, réussite, mort). Le cerveau courant est gardé.";
+            bar.Add(modeButton);
             bar.Add(Spacer(10));
             bar.Add(Text("Cerveau :", 13, true));
             brainMenuButton = Btn("", () => brainMenu.Toggle());
@@ -341,6 +349,11 @@ namespace Creature.UI
             var brain = sim.Brain;
 
             playButton.text = sim.Paused ? "Lecture" : "Pause";
+            levelPanel.Update();
+            bool levels = levelPanel.LevelMode;
+            modeButton.text = levels ? "Mode : Niveaux" : "Mode : Bac à sable";
+            modeButton.style.backgroundColor = levels ? Accent : new Color(0.20f, 0.22f, 0.27f);
+            newMapButton.text = levels ? "Nouvelle carte" : "Nouvelle arène";
             for (int i = 0; i < speedButtons.Count; i++)
                 speedButtons[i].style.backgroundColor = Mathf.Approximately(SimulationRunner.Speeds[i], sim.Speed) ? Accent : new Color(0.20f, 0.22f, 0.27f);
             brainMenuButton.text = (sim.BrainData != null ? sim.BrainData.name : "?") + "  ▾";

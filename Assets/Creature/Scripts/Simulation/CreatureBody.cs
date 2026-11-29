@@ -29,8 +29,8 @@ namespace Creature.Simulation
         public Transform ArmL, ArmR, PupilL, PupilR, Mouth;
 
         // Contacts physiques depuis la dernière lecture des capteurs
-        public readonly bool[] Touching = new bool[5];
-        public readonly Stimulus[] LastTouched = new Stimulus[5];
+        public readonly bool[] Touching = new bool[Stimulus.KindCount];
+        public readonly Stimulus[] LastTouched = new Stimulus[Stimulus.KindCount];
 
         public static CreatureBody Create(Transform parent, Vector3 groundPos, float yawDeg, Collider floor)
         {

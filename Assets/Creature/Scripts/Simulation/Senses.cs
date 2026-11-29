@@ -16,7 +16,37 @@ namespace Creature.Simulation
         public readonly StateVariable PainVar = StateLibrary.Get("douleur").NewVariable();
         public readonly StateVariable ThirstVar = StateLibrary.Get("soif").NewVariable();
 
-        public float Hunger { get => HungerVar.Value; set => HungerVar.Value = value; }
+        public float Hunger => HungerVar.Value;
+
+        /// <summary>
+        /// Énergie de l'individu (0..1) : c'est l'état réel du corps. La faim est la sensation qui en découle
+        /// (faim = 1 - énergie, plus les influences que le cerveau envoie à la sensation). Plus d'énergie = mort
+        /// (seulement là où les règles le prévoient : le mode Niveaux).
+        /// La dépense d'énergie par seconde est la vitesse de la faim de l'individu (réglage du bloc Faim) × EnergyDrainScale.
+        /// </summary>
+        public float Energy { get; private set; }
+        public float EnergyDrainScale = 1f;
+        float hungerShift;   // décalage cumulé de la sensation par les influences du cerveau
+
+        /// <summary>Repas : l'énergie remonte, la faim ressentie baisse d'autant.</summary>
+        public void Eat(float energy)
+        {
+            Energy = Mathf.Clamp01(Energy + energy);
+            SyncHunger();
+        }
+
+        public void SetEnergy(float energy)
+        {
+            Energy = Mathf.Clamp01(energy);
+            hungerShift = 0f;
+            SyncHunger();
+        }
+
+        void SyncHunger()
+        {
+            HungerVar.Value = HungerVar.Min + (HungerVar.Max - HungerVar.Min) * (1f - Energy) + hungerShift;
+            HungerVar.Clamp();
+        }
         public float Pain { get => PainVar.Value; set => PainVar.Value = value; }
         public float Fatigue { get => FatigueVar.Value; set => FatigueVar.Value = value; }
         public float Thirst { get => ThirstVar.Value; set => ThirstVar.Value = value; }
@@ -44,13 +74,23 @@ namespace Creature.Simulation
                 v.Value = d.Initial;
                 v.Influence = v.Trend = 0f;
             }
+            EnergyDrainScale = 1f;
+            float span = HungerVar.Max - HungerVar.Min;
+            SetEnergy(span > 1e-5f ? 1f - (HungerVar.Value - HungerVar.Min) / span : 1f);
         }
 
         /// <summary>speed01 : vitesse de marche rapportée à la vitesse maximale (0 = immobile).</summary>
         public void Update(float dt, bool touchingDanger, float speed01)
         {
-            // Faim : augmente avec le temps (les repas la font baisser : couche motrice).
-            Step(HungerVar, dt, () => HungerVar.Value += HungerVar.Rate * dt);
+            // Faim : sensation de l'énergie, qui baisse avec le temps (les repas la font remonter : couche motrice).
+            {
+                var h = HungerVar;
+                float before = h.Value;
+                Energy = Mathf.Clamp01(Energy - h.Rate * EnergyDrainScale * dt);
+                hungerShift = Mathf.Clamp(hungerShift + h.Sensitivity * h.Influence * dt, -1f, 1f);   // influences envoyées par le cerveau au pas précédent
+                SyncHunger();
+                h.Trend = dt > 0f ? (h.Value - before) / dt : 0f;
+            }
             // Douleur : au maximum au contact d'un danger, sinon redescend.
             Step(PainVar, dt, () => { if (touchingDanger) PainVar.Value = PainVar.Max; else PainVar.Relax(dt); });
             // Fatigue : augmente avec l'effort, diminue au repos.
@@ -101,8 +141,8 @@ namespace Creature.Simulation
         public float ExploreLookahead = 3f;     // distance des points comparés pour trouver le lieu le moins connu
         public int ExploreDirections = 12;
 
-        static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu" };
-        static readonly int[] VisionKinds = { 0, 1, 2, 4 };
+        static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu", "plante" };
+        static readonly int[] VisionKinds = { 0, 1, 2, 4, 5 };
         static readonly string[] VisionFields = { "vue", "angle", "distance", "proximite" };
 
         readonly System.Collections.Generic.Dictionary<Stimulus, float> familiarity = new System.Collections.Generic.Dictionary<Stimulus, float>();
@@ -165,7 +205,7 @@ namespace Creature.Simulation
                 if (!LineOfSight(eye, s)) continue;
                 int k = (int)s.Kind;
                 if (dist < nearDist[k]) { nearest[k] = s; nearDist[k] = dist; nearAngle[k] = angle; }
-                if (s.Kind == StimulusKind.Individual) continue;
+                if (s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant) continue;
                 if (dist < objDist) { obj = s; objDist = dist; objAngle = angle; }
                 float novelty = 1f - Familiarity(s);
                 if (novelty < NoveltyMin) continue;
@@ -189,7 +229,7 @@ namespace Creature.Simulation
             }
             foreach (var s in world.Stimuli)
             {
-                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual) continue;
+                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant) continue;
                 var to = Flat(s.transform.position - t.position);
                 if (to.magnitude - s.Radius > ExamineRange) continue;
                 if (Mathf.Abs(Vector3.SignedAngle(gazeDir, to, Vector3.up)) > ExamineHalfAngle) continue;
@@ -322,7 +362,7 @@ namespace Creature.Simulation
             if (Physics.Raycast(origin, dir, out var hit, ObstacleRange + 0.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
                 var s = hit.collider.GetComponentInParent<Stimulus>();
-                if (s == null || (s.Kind != StimulusKind.Obstacle && s.Kind != StimulusKind.Neutral)) return 0f;
+                if (s == null || (s.Kind != StimulusKind.Obstacle && s.Kind != StimulusKind.Neutral && s.Kind != StimulusKind.Plant)) return 0f;
                 float d = Mathf.Max(0f, hit.distance - 0.4f);
                 return 1f - Mathf.Clamp01(d / ObstacleRange);
             }

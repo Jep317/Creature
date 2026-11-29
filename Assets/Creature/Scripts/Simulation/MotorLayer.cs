@@ -58,7 +58,7 @@ namespace Creature.Simulation
                 if (food != null && !food.Consumed)
                 {
                     food.Consume();
-                    inner.Hunger = Mathf.Max(0f, inner.Hunger - EatSatiety);
+                    inner.Eat(EatSatiety);
                     MealsEaten++;
                     LastEvent = "a mangé " + food.name;
                 }

@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Creature.Simulation
 {
-    public enum StimulusKind { Food = 0, Danger = 1, Neutral = 2, Obstacle = 3, Individual = 4 }
+    public enum StimulusKind { Food = 0, Danger = 1, Neutral = 2, Obstacle = 3, Individual = 4, Plant = 5 }
 
     /// <summary>Tout objet perceptible de l'environnement porte ce composant.</summary>
     public class Stimulus : MonoBehaviour
@@ -16,5 +16,14 @@ namespace Creature.Simulation
             Consumed = true;
             gameObject.SetActive(false);
         }
+
+        /// <summary>L'objet réapparaît (repousse d'un fruit).</summary>
+        public void Restore()
+        {
+            Consumed = false;
+            gameObject.SetActive(true);
+        }
+
+        public const int KindCount = 6;
     }
 }

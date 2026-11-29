@@ -1,0 +1,13 @@
+{
+  "id": "niveau1",
+  "order": 1,
+  "name": "Découverte et nourriture",
+  "description": "Petite carte presque entièrement visible. Un coin reste masqué, près d'une plante qui porte un fruit : manger le fruit révèle toute la carte.",
+  "size": { "side": 8 },
+  "layout": "empty",
+  "plants": { "count": 1, "regrowSeconds": 20 },
+  "energy": { "initial": 0.6, "drainScale": 0.25, "lethal": true },
+  "fog": { "cell": 0.5, "nearRadius": 2.5 },
+  "success": { "discoveredPercent": 100, "requireMeal": true },
+  "rules": { "revealAllOnMeal": true, "hiddenCornerPlant": true }
+}
