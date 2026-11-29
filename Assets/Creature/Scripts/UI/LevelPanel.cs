@@ -37,7 +37,8 @@ namespace Creature.UI
 
             var head = Row();
             head.Add(HudView.Text("Niveau", 13, true));
-            levelDropdown = HudView.Dropdown(new List<string> { "?" }, 0, i => SelectLevel(i));
+            // la liste des libellés change (coches de réussite) : l'indice est lu dans la liste actuelle
+            levelDropdown = HudView.Dropdown(new List<string> { "?" }, 0, _ => SelectLevel(levelDropdown.choices.IndexOf(levelDropdown.value)));
             head.Add(levelDropdown);
             panel.Add(head);
 
