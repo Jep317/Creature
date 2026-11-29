@@ -473,7 +473,7 @@ namespace Creature.UI
                 Show("Câble supprimé.");
                 sim.ApplyEdit(true);
             }
-            else if (selectedBlock != null && selectedBlock != BrainRuntime.PerceptionId && selectedBlock != BrainRuntime.MotorId)
+            else if (selectedBlock != null && !IsLayer(selectedBlock))
                 RemoveBlock(selectedBlock);
         }
 
@@ -751,13 +751,15 @@ namespace Creature.UI
         void BuildBlockInspector(string id)
         {
             var bd = sim.BrainData;
-            if (id == BrainRuntime.PerceptionId || id == BrainRuntime.MotorId)
+            if (IsLayer(id))
             {
                 bool motor = id == BrainRuntime.MotorId;
-                Title(motor ? "Couche motrice" : "Perceptions");
+                Title(motor ? "Couche motrice" : id == InternalId ? "Sensations internes" : "Perceptions");
                 Note(motor
-                    ? "Reçoit les commandes des comportements, canal par canal, et les combine selon la règle du canal (réglable dans le panneau de droite). Aucun arbitre : tout ce qui arrive non bloqué contribue."
-                    : "Les signaux écrits par les capteurs. Les comportements les lisent par leurs nœuds Perception (pointillés gris). Une perception peut aussi être câblée sur une entrée de comportement du même type.");
+                    ? "Reçoit les commandes, canal par canal (déplacement, rotation, regard, manger), et les transforme en actions du corps. Chaque canal a sa règle pour les commandes qui arrivent directement : clic sur la règle (▾) pour en changer. Un sélecteur ou un combinateur placé avant un canal fait sa propre résolution. Aucun arbitre central : tout ce qui arrive non bloqué contribue."
+                    : id == InternalId
+                    ? "Les capteurs internes du corps (faim, fatigue, douleur, soif), séparés des perceptions du monde. Ce sont des signaux : les comportements fournis les lisent par leurs nœuds Perception (pointillés gris), rien n'a changé pour eux. Pour un bloc avec dynamique réglable et influences (↑), ajoute la sensation depuis la banque (+ Bloc) : c'est la même valeur."
+                    : "Ce que les capteurs perçoivent du monde (vue, obstacles, toucher, lieux) et du corps en mouvement (proprioception), rangé par famille. Les comportements les lisent par leurs nœuds Perception (pointillés gris). Une perception peut aussi être câblée sur une entrée, un ↑ ou une inhibition. Survol d'une ligne : nom technique du signal.");
                 if (motor)
                 {
                     var live = Note("");

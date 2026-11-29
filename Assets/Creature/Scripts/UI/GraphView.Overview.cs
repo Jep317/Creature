@@ -14,7 +14,7 @@ namespace Creature.UI
     public sealed partial class GraphView
     {
         // ---------- Géométrie ----------
-        const float BW = 208f;          // largeur d'un bloc
+        const float BW = 224f;          // largeur d'un bloc
         const float BHead = 44f;        // bandeau (nom, catégorie, état, activation)
         const float BRow = 24f;         // hauteur d'une ligne de connecteur
         const float Grid = 8f;          // pas de la grille de routage
@@ -47,7 +47,12 @@ namespace Creature.UI
             public string Key;          // id du nœud, "@activation" ou "@sens"
             public string Label;
             public bool IsInput, IsOutput, IsSensor;
-            public bool IsInfo;         // ligne d'affichage seulement (proposition reçue par un sélecteur / combinateur)
+            public bool IsInfo;
+            public bool IsSection;      // titre de famille (Perceptions)
+            public float H = BRow;      // hauteur de la ligne (multiple de 8 ; 24 ou 40 pour une ligne à prise)
+            public VisualElement Gauge; // jauge ou pastille (couches)
+            public Label Glyph;         // flèche orientée (directions, commande)
+            public Label Rule;          // couche motrice : règle du canal         // ligne d'affichage seulement (proposition reçue par un sélecteur / combinateur)
             public LinkRuntime Link;    // pour une ligne d'information : le câble qui apporte la proposition
             public string Type;         // act, val, dir, cmd:canal
             public NodeRuntime Node;
@@ -66,8 +71,10 @@ namespace Creature.UI
             public VisualElement Box;
             public Vector2 Pos;
             public readonly List<OvRow> Rows = new List<OvRow>();
-            public float H => BHead + Rows.Count * BRow + 8f;
-            public float RowY(int i) => Pos.y + BHead + 12f + i * BRow;
+            public float H { get { float h = BHead + 8f; foreach (var r in Rows) h += r.H; return h; } }
+            /// <summary>Centre de la ligne i, mesuré depuis le haut du bloc.</summary>
+            public float RowCenter(int i) { float y = BHead; for (int k = 0; k < i && k < Rows.Count; k++) y += Rows[k].H; return y + (i < Rows.Count ? Rows[i].H : BRow) * 0.5f; }
+            public float RowY(int i) => Pos.y + RowCenter(i);
             public int IndexOf(string key) { for (int i = 0; i < Rows.Count; i++) if (Rows[i].Key == key) return i; return -1; }
         }
 
@@ -190,10 +197,16 @@ namespace Creature.UI
                 foreach (var n in b.Nodes)
                     if (n.Def.Type == "sense" && !string.IsNullOrEmpty(n.Data.signal)) signals.Add(n.Data.signal);
             foreach (var l in brain.Links) if (l.IsPerception) signals.Add(l.Data.sourceNode);
+            // Perceptions (monde + corps en mouvement) et sensations internes (interne.*) : deux blocs,
+            // les mêmes signaux pour le moteur.
             var perception = new OvBlock { Id = BrainRuntime.PerceptionId };
-            foreach (var s in signals)
-                perception.Rows.Add(new OvRow { Key = s, Label = s, IsOutput = true, Type = GraphEditing.OutputType(brain, new GraphEditing.Endpoint(BrainRuntime.PerceptionId, s)) });
+            var inner = new OvBlock { Id = InternalId };
+            var outer = new List<string>(); var inside = new List<string>();
+            foreach (var s in signals) (s.StartsWith("interne.") ? inside : outer).Add(s);
+            FillSignalRows(perception, brain, outer);
+            FillSignalRows(inner, brain, inside);
             AddOvBlock(perception);
+            if (inner.Rows.Count > 0) AddOvBlock(inner);
 
             foreach (var b in brain.Behaviors)
             {
@@ -239,7 +252,7 @@ namespace Creature.UI
             }
 
             var motor = new OvBlock { Id = BrainRuntime.MotorId };
-            foreach (var ch in ChannelDef.All) motor.Rows.Add(new OvRow { Key = ch.Name, Label = ch.Label, IsInput = true, Type = "cmd:" + ch.Name });
+            foreach (var ch in ChannelDef.All) motor.Rows.Add(new OvRow { Key = ch.Name, Label = ch.Label, IsInput = true, Type = "cmd:" + ch.Name, H = MotorRowH });
             AddOvBlock(motor);
 
             PlaceBlocks();
@@ -258,7 +271,7 @@ namespace Creature.UI
                 foreach (var n in b.Nodes)
                 {
                     if (n.Def.Type != "sense" || string.IsNullOrEmpty(n.Data.signal) || !seen.Add(n.Data.signal)) continue;
-                    ovCables.Add(new OvCable { Kind = "perception", From = perception, FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = "@sens", SenseNode = n, Signal = n.Data.signal });
+                    ovCables.Add(new OvCable { Kind = "perception", From = SignalBlock(n.Data.signal), FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = "@sens", SenseNode = n, Signal = n.Data.signal });
                 }
             }
             foreach (var c in ovCables) BuildCableDecor(c);
@@ -267,6 +280,9 @@ namespace Creature.UI
             DrawZones();
             updaters.Add(UpdateOverview);
         }
+
+        OvBlock SignalBlock(string signal) =>
+            signal != null && signal.StartsWith("interne.") && ovById.TryGetValue(InternalId, out var ib) ? ib : ovById[BrainRuntime.PerceptionId];
 
         void AddOvBlock(OvBlock ob)
         {
@@ -299,6 +315,12 @@ namespace Creature.UI
             p.Pos = sp != null ? new Vector2(sp.x, sp.y) : new Vector2(24f, 64f);
             // états internes : sous les perceptions ; sélecteurs / combinateurs : entre comportements et couche motrice
             float sy = p.Pos.y + p.H + 64f, ry = 48f;
+            if (ovById.TryGetValue(InternalId, out var ib))
+            {
+                var si = GraphEditing.FindLayout(data, InternalId);
+                ib.Pos = si != null ? new Vector2(si.x, si.y) : new Vector2(24f, sy);
+                if (si == null) sy += Snap(ib.H + 48f);
+            }
             float rx = Snap(Mathf.Max(maxRight, 832f) + 96f);
             bool anyResolver = false;
             foreach (var ob in ovBlocks)
@@ -389,11 +411,11 @@ namespace Creature.UI
             var head = Abs(box, 0f, 0f, BW - 2f, BHead - 2f);
             head.style.backgroundColor = new Color(gcol.r * 0.28f, gcol.g * 0.28f, gcol.b * 0.28f, 1f);
             head.style.borderTopLeftRadius = head.style.borderTopRightRadius = 6;
-            string title = ob.Inner ? sim.Brain.BlockName(ob.Id) : ob.Id == BrainRuntime.MotorId ? "Couche motrice" : "Perceptions";
+            string title = ob.Inner ? sim.Brain.BlockName(ob.Id) : ob.Id == BrainRuntime.MotorId ? "Couche motrice" : ob.Id == InternalId ? "Sensations internes" : "Perceptions";
             string sub = ob.B != null ? (group != null ? group.name : "Sans catégorie")
                 : ob.S != null ? (ob.S.Def != null ? StateLibrary.FamilyLabel(ob.S.Def.Family) : "État interne") + (ob.S.BoundToBody ? " · corps" : "")
                 : ob.R != null ? ResolverModes.Label(ob.R.Data.kind, ob.R.Data.mode)
-                : ob.Id == BrainRuntime.MotorId ? "commandes → corps" : "capteurs → signaux";
+                : ob.Id == BrainRuntime.MotorId ? "commandes → corps, canal par canal" : ob.Id == InternalId ? "état du corps → signaux" : "monde et corps → signaux";
             AbsText(box, title, 16f, 3f, BW - 24f, 16f, 12, true, HudView.TextColor);
             var subL = AbsText(box, sub, 16f, 20f, ob.B != null ? 110f : 130f, 14f, 10, false, ob.Inner ? gcol : HudView.DimText);
             subL.style.color = ob.Inner ? Color.Lerp(gcol, Color.white, 0.35f) : HudView.DimText;
@@ -422,9 +444,19 @@ namespace Creature.UI
             for (int i = 0; i < ob.Rows.Count; i++)
             {
                 var r = ob.Rows[i];
-                float cy = BHead + 12f + i * BRow - o;
-                r.Band = Abs(box, 0f, cy - 11f, BW - 2f, 22f);
+                float cy = ob.RowCenter(i) - o;
+                r.Band = Abs(box, 0f, cy - r.H * 0.5f + 1f, BW - 2f, r.H - 2f);
                 r.Band.pickingMode = PickingMode.Ignore;
+                if (r.IsSection)
+                {
+                    var t = AbsText(box, r.Label.ToUpperInvariant(), 12f, cy - 6f, BW - 24f, 12f, 8, true, HudView.DimText);
+                    t.style.letterSpacing = 0.6f;
+                    var line = Abs(box, 12f, cy + 6f, BW - 26f, 1f);
+                    line.style.backgroundColor = new Color(0.26f, 0.28f, 0.33f);
+                    continue;
+                }
+                if (IsSignalBlock(ob.Id)) { BuildSignalRow(ob, r, cy, o); continue; }
+                if (ob.Id == BrainRuntime.MotorId) { BuildMotorRow(ob, r, cy, o); continue; }
                 if (r.IsSensor)
                 {
                     int count = 0;
@@ -445,8 +477,8 @@ namespace Creature.UI
                 }
                 if (r.IsOutput)
                 {
-                    r.Text = AbsText(box, r.Label, 14f, cy - 8f, BW - 100f, 16f, 11, false, HudView.TextColor);
-                    r.Value = AbsText(box, "", BW - 90f, cy - 8f, 76f, 16f, 10, false, HudView.DimText, TextAnchor.MiddleRight);
+                    r.Text = AbsText(box, r.Label, 14f, cy - 7f, BW - 100f, 14f, 10, false, HudView.TextColor);
+                    r.Value = AbsText(box, "", BW - 90f, cy - 7f, 76f, 14f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
                     if (ob.Inner)
                         AddSocket(ob, r.Key, new Vector2(0f, cy + o), "−", CInhibit, false, GraphEditing.TargetKind.InhibitOutput, 12f, true,
                                   "Inhibition de la sortie « " + r.Label + " » : tant qu'elle est active, cette sortie est bloquée");
@@ -458,8 +490,8 @@ namespace Creature.UI
                     bool motor = ob.Id == BrainRuntime.MotorId;
                     bool cmdIn = motor || ob.R != null;
                     float tx = cmdIn ? 14f : 30f;
-                    r.Text = AbsText(box, r.Label, tx, cy - 8f, BW - tx - 84f, 16f, 11, false, HudView.TextColor);
-                    r.Value = AbsText(box, "", BW - 96f, cy - 8f, 84f, 16f, 10, false, HudView.DimText, TextAnchor.MiddleRight);
+                    r.Text = AbsText(box, r.Label, tx, cy - 7f, BW - tx - 84f, 14f, 10, false, HudView.TextColor);
+                    r.Value = AbsText(box, "", BW - 96f, cy - 7f, 84f, 14f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
                     AddSocket(ob, r.Key, new Vector2(0f, cy + o), null, CNormal, false,
                               motor ? GraphEditing.TargetKind.Motor : ob.R != null ? GraphEditing.TargetKind.Proposal : GraphEditing.TargetKind.Input, 11f, false,
                               (motor ? "Canal « " : ob.R != null ? "Propositions à résoudre « " : "Entrée « ") + r.Label + " » (" + GraphEditing.TypeLabel(r.Type) + ")");
@@ -644,12 +676,12 @@ namespace Creature.UI
         static GraphEditing.Endpoint EndpointOf(Sock s)
         {
             string node = s.Node == BrainRuntime.ActivationNode && s.IsOutput ? "" : s.Node;
-            return new GraphEditing.Endpoint(s.Block.Id, node);
+            return new GraphEditing.Endpoint(IsSignalBlock(s.Block.Id) ? BrainRuntime.PerceptionId : s.Block.Id, node);
         }
 
         string CheckTarget(Sock from, Sock to)
         {
-            if (to.Block.Id == BrainRuntime.PerceptionId) return "Les perceptions ne reçoivent pas de câble.";
+            if (IsSignalBlock(to.Block.Id)) return "Les perceptions ne reçoivent pas de câble.";
             return GraphEditing.CanConnect(sim.Brain, EndpointOf(from), EndpointOf(to), to.Kind);
         }
 
@@ -671,7 +703,7 @@ namespace Creature.UI
 
         string EndpointName(OvBlock ob, string key)
         {
-            string bn = sim.Brain.BlockName(ob.Id);
+            string bn = ob.Id == InternalId ? "Sensations internes" : sim.Brain.BlockName(ob.Id);
             if (string.IsNullOrEmpty(key)) return bn;
             int i = ob.IndexOf(key);
             return bn + " · " + (i >= 0 ? ob.Rows[i].Label : key);
@@ -707,7 +739,7 @@ namespace Creature.UI
             var d = l.Data;
             var c = new OvCable { L = l, Kind = KindOf(l) };
             // source
-            if (l.IsPerception) { c.From = ovById[BrainRuntime.PerceptionId]; c.FromKey = d.sourceNode; }
+            if (l.IsPerception) { c.From = SignalBlock(d.sourceNode); c.FromKey = d.sourceNode; }
             else
             {
                 if (!ovById.TryGetValue(d.source ?? "", out c.From)) return null;
@@ -917,7 +949,10 @@ namespace Creature.UI
             {
                 foreach (var r in ob.Rows)
                 {
-                    if (r.Value == null || r.IsSensor) continue;
+                    if (r.IsSection || r.IsSensor) continue;
+                    if (IsSignalBlock(ob.Id)) { if (r.Value != null) UpdateSignalRow(r); continue; }
+                    if (ob.Id == BrainRuntime.MotorId) { if (r.Value != null) UpdateMotorRow(r); continue; }
+                    if (r.Value == null) continue;
                     var band = Color.clear;
                     string v = "";
                     var vc = HudView.DimText;

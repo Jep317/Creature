@@ -227,7 +227,7 @@ namespace Creature.UI
             {
                 selectedNode = null;
                 pendingFrom = null;
-                if (selectedBlock != null && selectedBlock != BrainRuntime.PerceptionId && selectedBlock != BrainRuntime.MotorId && sim.Brain.Find(selectedBlock) == null) selectedBlock = null;
+                if (selectedBlock != null && !IsLayer(selectedBlock) && sim.Brain.Find(selectedBlock) == null && sim.Brain.FindState(selectedBlock) == null && sim.Brain.FindResolver(selectedBlock) == null) selectedBlock = null;
                 BuildFilterBar(filterBar);
                 BuildOverview();
             }
