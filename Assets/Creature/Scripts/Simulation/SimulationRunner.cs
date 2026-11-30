@@ -11,7 +11,7 @@ namespace Creature.Simulation
     public class SimulationRunner : MonoBehaviour
     {
         public const float Dt = 0.02f;
-        public static readonly float[] Speeds = { 0.5f, 1f, 2f, 4f };
+        public static readonly float[] Speeds = { 0.5f, 1f, 2f, 4f, 10f };
 
         public int Seed = 1;
         public bool Paused;
@@ -335,13 +335,15 @@ namespace Creature.Simulation
             }
             if (Paused || Scenario.Finished) { Paused = Paused || Scenario.Finished; return; }
             accumulator += Mathf.Min(Time.unscaledDeltaTime, 0.1f) * Speed;
+            // x10 à 30 images/s : ~17 pas par image ; au-delà, le temps en retard est abandonné (pas de rattrapage sans fin)
+            const int maxSteps = 40;
             int guard = 0;
-            while (accumulator >= Dt && guard++ < 16 && !Scenario.Finished)
+            while (accumulator >= Dt && guard++ < maxSteps && !Scenario.Finished)
             {
                 accumulator -= Dt;
                 Step();
             }
-            if (guard >= 16) accumulator = 0f;
+            if (guard >= maxSteps) accumulator = 0f;
         }
 
         /// <summary>Un pas de simulation complet : corps -> sens -> cerveau -> organes d'action -> physique.</summary>
