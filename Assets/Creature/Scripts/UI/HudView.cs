@@ -305,6 +305,7 @@ namespace Creature.UI
             channelButtons.Clear();
             foreach (var ch in ChannelDef.All)
             {
+                if (ch.Hidden) continue;
                 var line = new VisualElement();
                 line.style.flexDirection = FlexDirection.Row;
                 line.style.alignItems = Align.Center;
