@@ -1,7 +1,7 @@
 {
   "id": "schemas",
   "name": "Schémas moteurs",
-  "description": "Tous les comportements agissent en même temps ; leurs déplacements s'additionnent selon leur activation. La peur réduit l'envie de chercher (modulation). Les obstacles sont contournés par le système moteur.",
+  "description": "Tous les comportements agissent en même temps ; leurs déplacements s'additionnent selon leur activation. La peur réduit l'envie de chercher (modulation). Les obstacles sont contournés par le système moteur. Dormir : quand la fatigue est forte, elle dort (immobile et aveugle).",
   "behaviors": [
     {
       "behavior": "errer",
@@ -24,6 +24,12 @@
     {
       "behavior": "senourrir",
       "instance": "senourrir",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "dormir",
+      "instance": "dormir",
       "gain": 1.0,
       "enabled": true
     }
@@ -52,12 +58,12 @@
       "rule": "sum"
     },
     {
-      "channel": "look",
-      "rule": "average"
-    },
-    {
       "channel": "eat",
       "rule": "sum"
+    },
+    {
+      "channel": "sleep",
+      "rule": "max"
     }
   ],
   "groups": [
@@ -66,7 +72,8 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "fuir"
+        "fuir",
+        "dormir"
       ]
     },
     {

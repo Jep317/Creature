@@ -3,21 +3,21 @@
   "name": "Explorer",
   "icon": "*",
   "color": "#1B7FA3",
-  "description": "Se dirige vers les endroits de l'arène que la créature n'a encore jamais vus (mémoire des lieux apprise par la vue, comme le brouillard). Contrairement à Errer, qui se promène sans but, il couvre peu à peu tout l'espace. Son envie baisse quand tout ce qui est atteignable alentour a déjà été vu.",
+  "description": "Va vers les endroits de l'arène que la créature n'a encore jamais vus (mémoire des lieux apprise par la vue, comme le brouillard) : la Vue lui donne pour cible le lieu inconnu le plus intéressant. Contrairement à Errer, qui se promène sans but, il couvre peu à peu tout l'espace. Son envie baisse quand tout ce qui est atteignable alentour a déjà été vu.",
   "nodes": [
     {
       "id": "nouveaute",
       "type": "sense",
-      "label": "Nouveauté du lieu le moins connu",
+      "label": "Nouveauté du lieu inconnu",
       "signal": "lieu.inexplore.nouveaute",
       "x": 0,
       "y": 0
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "label": "Direction du lieu le moins connu",
-      "signal": "lieu.inexplore.angle",
+      "label": "Lieu inconnu",
+      "signal": "lieu.inexplore.cible",
       "x": 0,
       "y": 110
     },
@@ -35,25 +35,25 @@
       ]
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
+      "id": "aller",
+      "type": "goto",
+      "label": "Aller vers",
       "x": 440,
       "y": 40,
       "parameters": [
         {
-          "key": "speed",
-          "value": 0.6
+          "key": "allure",
+          "value": 0.5
         }
       ]
     },
     {
-      "id": "out_direction",
+      "id": "out_lieu",
       "type": "port_out",
-      "label": "Direction inexplorée",
-      "portType": "dir",
+      "label": "Lieu inexploré",
+      "portType": "cible",
       "x": 440,
-      "y": 170
+      "y": 190
     }
   ],
   "wires": [
@@ -64,22 +64,22 @@
     },
     {
       "from": "envie",
-      "to": "move",
+      "to": "aller",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "move",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "aller",
+      "toPort": "cible"
     },
     {
-      "from": "angle",
-      "to": "out_direction",
+      "from": "cible",
+      "to": "out_lieu",
       "toPort": "valeur"
     },
     {
       "from": "envie",
-      "to": "out_direction",
+      "to": "out_lieu",
       "toPort": "intensite"
     }
   ],
@@ -92,11 +92,11 @@
       "max": 1
     },
     {
-      "label": "Vitesse",
-      "node": "move",
-      "key": "speed",
+      "label": "Allure (0 marcher, 1 courir, 2 sprinter)",
+      "node": "aller",
+      "key": "allure",
       "min": 0,
-      "max": 1
+      "max": 2
     }
   ]
 }

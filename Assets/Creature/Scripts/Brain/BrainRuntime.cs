@@ -38,6 +38,7 @@ namespace Creature.Brain
         // Actions
         public float[] ActionValues = new float[0];
         public float RawActivation;
+        public float ActionTarget;          // cible visée par l'action (0 = aucune)
 
         // Connecteurs (port_in / port_out)
         public float Strength = -1f;        // intensité publiée (port_out : -1 = activation du comportement)
@@ -116,6 +117,17 @@ namespace Creature.Brain
             int n = Def.Inputs.Length - 1;
             if (ActionValues.Length != n) ActionValues = new float[n];
             for (int i = 0; i < n; i++) ActionValues[i] = In(i + 1);
+            return RawActivation;
+        }
+
+        /// <summary>Action qui calcule elle-même ses paramètres (cible localisée -> angle, vitesse).</summary>
+        public float SetAction(float activation, float target, params float[] values)
+        {
+            float a = activation < 0f ? 0f : (activation > 1f ? 1f : activation);
+            RawActivation = a * Behavior.Gain * Behavior.ModGain * OutputMult * Behavior.Expression;
+            if (RawActivation < 0f) RawActivation = 0f;
+            ActionTarget = target;
+            ActionValues = values;
             return RawActivation;
         }
 
@@ -371,6 +383,7 @@ namespace Creature.Brain
             var r = FindResolver(id); if (r != null) return r.Name;
             if (id == MotorId) return "Couche motrice";
             if (id == PerceptionId) return "Perceptions";
+            var organ = OrganLibrary.OfBlock(id); if (organ != null) return organ.Label;
             return id;
         }
 
@@ -581,6 +594,12 @@ namespace Creature.Brain
                     : l.SourceNode != null && l.SourceNode.Def.IsAction ? l.SourceNode.Def.Channel : null;
                 if (srcChannel == null) return "il faut une sortie de commande (nœud action, sélecteur ou combinateur)";
                 if (ChannelDef.Get(channel) == null) return $"canal moteur inconnu : {channel}";
+                if (l.IsMotor)
+                {
+                    var organ = OrganLibrary.OfChannel(channel);
+                    if (organ == null) return $"le canal « {ChannelDef.Get(channel).Label} » n'existe plus (aucun organe ne l'exécute)";
+                    if (!OrganLibrary.Has(Data, organ.Id)) return $"la créature n'a pas l'organe « {organ.Label} » (+ Action)";
+                }
                 if (srcChannel != channel) return $"commande {srcChannel} branchée sur le canal {channel}";
                 if (l.SourceResolver != null && l.SourceResolver == l.TargetResolver) return "un bloc ne peut pas se recevoir lui-même";
                 return null;
@@ -682,6 +701,11 @@ namespace Creature.Brain
         /// Un pas de pensée : câbles -> états internes et pertinences -> comportements -> propositions
         /// -> sélecteurs / combinateurs -> fusion par canal -> commandes.
         /// </summary>
+        /// <summary>Localisation des cibles par le corps (null dans les tests sans corps).</summary>
+        public ITargetLocator Targets { get => ctx.Targets; set => ctx.Targets = value; }
+        /// <summary>Rotation du corps (rad/s) au dernier pas : pour les nœuds qui gardent un cap fixe dans le monde.</summary>
+        public float BodyYawRate { get => ctx.YawRate; set => ctx.YawRate = value; }
+
         public void Step(SignalBoard board, float dt, float time)
         {
             ctx.Board = board; ctx.Dt = dt; ctx.Time = time;
@@ -721,7 +745,7 @@ namespace Creature.Brain
                 var p = new Proposal
                 {
                     Behavior = b, Node = n, Link = l, Channel = n.Def.Channel, Weight = n.RawActivation,
-                    Values = (float[])n.ActionValues.Clone(), Blocked = block, To = l.TargetResolver
+                    Values = (float[])n.ActionValues.Clone(), Blocked = block, To = l.TargetResolver, Target = n.ActionTarget
                 };
                 Proposals.Add(p);
                 if (l.TargetResolver != null) l.TargetResolver.Inputs.Add(p);
@@ -786,6 +810,8 @@ namespace Creature.Brain
                     cmd.Active = true;
                     cmd.Values = ch.FromVec(combined);
                     cmd.Strength = strength;
+                    float best = -1f;
+                    foreach (var p in props) if (p.Contribution > best) { best = p.Contribution; cmd.Target = p.Target; }
                     foreach (var p in props) Credit(p, p.Contribution * ch.DominanceWeight, 0);
                 }
                 Commands[ch.Name] = cmd;
@@ -821,7 +847,7 @@ namespace Creature.Brain
             var p = new Proposal
             {
                 Behavior = src.Behavior, Node = src.Node, Link = l, Channel = src.Channel, Weight = src.Weight,
-                Values = (float[])src.Values.Clone(), Blocked = src.Blocked, FromResolver = l.SourceResolver, To = to
+                Values = (float[])src.Values.Clone(), Blocked = src.Blocked, FromResolver = l.SourceResolver, To = to, Target = src.Target
             };
             p.Origins.Add((src, 1f));
             return p;

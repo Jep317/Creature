@@ -12,6 +12,10 @@ namespace Creature.Brain
         public float Dt;
         public float Time;
         public Rng Rng;
+        /// <summary>Localise les cibles (objets perçus, lieux). null : aucune cible n'est localisable (tests).</summary>
+        public ITargetLocator Targets;
+        /// <summary>Vitesse de rotation du corps (rad/s) : sert aux nœuds qui gardent un cap fixe dans le monde.</summary>
+        public float YawRate;
     }
 
     /// <summary>
@@ -28,8 +32,10 @@ namespace Creature.Brain
         public string[] Params = new string[0];
         public float[] ParamDefaults = new float[0];
         public Func<NodeRuntime, EvalContext, float> Eval;
-        /// <summary>Pour les actions : canal moteur visé (move, look, turn, eat).</summary>
+        /// <summary>Pour les actions : canal moteur visé (move, turn, eat, sleep).</summary>
         public string Channel;
+        /// <summary>Ancien type, gardé pour relire les anciens fichiers : absent des listes d'ajout.</summary>
+        public bool Hidden;
 
         public bool IsAction => Category == NodeCategory.Action;
         public bool IsPortIn => Type == "port_in";
@@ -172,11 +178,12 @@ namespace Creature.Brain
             }));
 
             // Mémoire de direction : comme Mémoire, mais pour un angle relatif à la créature. Pendant "garder",
-            // l'angle gardé est corrigé de la rotation de la créature (entrée "rotation", en rad/s, reliée à
-            // corps.rotation) : la direction mémorisée reste fixe dans le monde au lieu de tourner avec le corps.
+            // l'angle gardé est corrigé de la rotation de la créature (entrée "rotation" en rad/s ; non reliée :
+            // la rotation du corps) : la direction mémorisée reste fixe dans le monde au lieu de tourner avec le corps.
             Add(Def("dir_hold", "Mémoire de direction", NodeCategory.Logic, new[] { "angle", "garder", "rotation" }, new[] { 0f, 0f, 0f }, (n, c) =>
             {
-                if (n.In(1) > 0.5f) n.State0 = Angles.Wrap(n.State0 - n.In(2) * c.Dt);
+                float rot = n.Sources[2] != null ? n.In(2) : c.YawRate;   // non reliée : la rotation du corps
+                if (n.In(1) > 0.5f) n.State0 = Angles.Wrap(n.State0 - rot * c.Dt);
                 else n.State0 = n.In(0);
                 return n.State0;
             }));
@@ -185,7 +192,8 @@ namespace Creature.Brain
             // Sortie : angle du cap par rapport au corps. Donne des trajets droits ponctués de virages, comme une promenade.
             Add(Def("wander", "Cap de promenade", NodeCategory.Source, new[] { "rotation" }, new[] { 0f }, (n, c) =>
             {
-                n.State0 = Angles.Wrap(n.State0 - n.In(0) * c.Dt);
+                float rot = n.Sources[0] != null ? n.In(0) : c.YawRate;   // non reliée : la rotation du corps
+                n.State0 = Angles.Wrap(n.State0 - rot * c.Dt);
                 n.State1 -= c.Dt;
                 if (n.State1 <= 0f)
                 {
@@ -206,11 +214,45 @@ namespace Creature.Brain
                 return n.State0 > 0f ? 1f : 0f;
             }, new[] { "duree" }, new[] { 2f }));
 
+            // Direction d'une cible (rad, relative à l'avant) : sert à publier une direction vers un autre comportement.
+            Add(Def("target_dir", "Direction de la cible", NodeCategory.Logic, new[] { "cible" }, new[] { 0f }, (n, c) =>
+                Locate(c, n.In(0), out float a, out _) ? a : 0f));
+
             // --- Actions (intentions motrices, jamais des forces) ---
-            Add(Action("move", "Se déplacer", "move", new[] { "activation", "angle", "speed" }, new[] { 0f, 0f, 0.5f }));
-            Add(Action("turn", "Tourner", "turn", new[] { "activation", "rate" }, new[] { 0f, 0f }));
-            Add(Action("look", "Regarder vers", "look", new[] { "activation", "angle" }, new[] { 0f, 0f }));
+            // Le cerveau désigne des cibles et des allures ; l'organe Se déplacer s'occupe des angles et des obstacles.
+            // allure : 0 marcher, 1 courir, 2 sprinter.
+            Add(Action("goto", "Aller vers", "move", new[] { "activation", "cible", "allure", "arret" }, new[] { 0f, 0f, 0f, 0f }, (n, c) =>
+            {
+                float target = n.In(1);
+                if (!Locate(c, target, out float angle, out float dist)) return n.SetAction(0f, 0f, 0f, 0f);
+                float stop = Math.Max(0f, n.In(3));
+                float speed = Gaits.Speed(n.In(2)) * Clamp01((dist - stop) / 0.8f);   // ralentit sur le dernier mètre
+                return n.SetAction(n.In(0), target, angle, speed);
+            }));
+            Add(Action("flee", "S'éloigner de", "move", new[] { "activation", "cible", "allure" }, new[] { 0f, 0f, 1f }, (n, c) =>
+            {
+                float target = n.In(1);
+                // cible non perçue : demi-tour (on fuit ce qu'on ne voit plus, ou une douleur sans cause visible)
+                float angle = Locate(c, target, out float a, out _) ? Angles.Wrap(a + Angles.Pi) : Angles.Pi;
+                return n.SetAction(n.In(0), target, angle, Gaits.Speed(n.In(2)));
+            }));
+            Add(Action("forward", "Avancer", "move", new[] { "activation", "cap", "allure" }, new[] { 0f, 0f, 0f }, (n, c) =>
+                n.SetAction(n.In(0), 0f, Angles.Wrap(n.In(1)), Gaits.Speed(n.In(2)))));
+            Add(Action("stop", "S'arrêter", "move", new[] { "activation" }, new[] { 0f }, (n, c) =>
+                n.SetAction(n.In(0), 0f, 0f, 0f)));
+            Add(Action("orient", "S'orienter vers", "turn", new[] { "activation", "cible" }, new[] { 0f, 0f }, (n, c) =>
+            {
+                float target = n.In(1);
+                if (!Locate(c, target, out float angle, out _)) return n.SetAction(0f, 0f, 0f);
+                float rate = Math.Max(-3f, Math.Min(3f, angle * 4f));
+                return n.SetAction(n.In(0), target, rate);
+            }));
             Add(Action("eat", "Manger", "eat", new[] { "activation" }, new[] { 0f }));
+            Add(Action("sleep", "Dormir", "sleep", new[] { "activation" }, new[] { 0f }));
+            // Anciennes actions en angles : gardées pour relire les anciens fichiers, absentes des listes d'ajout.
+            var oldMove = Action("move", "Se déplacer (ancien, angle)", "move", new[] { "activation", "angle", "speed" }, new[] { 0f, 0f, 0.5f }); oldMove.Hidden = true; Add(oldMove);
+            var oldTurn = Action("turn", "Tourner (ancien)", "turn", new[] { "activation", "rate" }, new[] { 0f, 0f }); oldTurn.Hidden = true; Add(oldTurn);
+            var oldLook = Action("look", "Regarder vers (ancien, sans effet)", "look", new[] { "activation", "angle" }, new[] { 0f, 0f }); oldLook.Hidden = true; Add(oldLook);
 
             // --- Connecteurs du comportement (visibles comme prises dans la vue générale du cerveau) ---
             // Entrée : reçoit un signal d'un autre comportement (câble normal) ou est remplacée (suppression).
@@ -230,15 +272,23 @@ namespace Creature.Brain
             }));
         }
 
-        /// <summary>Type de signal d'un connecteur : "act", "val" ou "dir".</summary>
+        /// <summary>Type de signal d'un connecteur : "act", "val", "dir" ou "cible".</summary>
         public static string PortType(NodeData d) =>
-            d != null && (d.portType == "act" || d.portType == "dir" || d.portType == "val") ? d.portType : "val";
+            d != null && (d.portType == "act" || d.portType == "dir" || d.portType == "val" || d.portType == "cible") ? d.portType : "val";
 
-        static NodeDef Action(string type, string label, string channel, string[] inputs, float[] defaults)
+        static NodeDef Action(string type, string label, string channel, string[] inputs, float[] defaults,
+            Func<NodeRuntime, EvalContext, float> eval = null)
         {
-            var d = Def(type, label, NodeCategory.Action, inputs, defaults, (n, c) => n.EvalAction());
+            var d = Def(type, label, NodeCategory.Action, inputs, defaults, eval ?? ((n, c) => n.EvalAction()));
             d.Channel = channel;
             return d;
+        }
+
+        static bool Locate(EvalContext c, float target, out float angle, out float distance)
+        {
+            angle = distance = 0f;
+            if (c.Targets == null || Math.Abs(target) < 0.5f) return false;
+            return c.Targets.Locate(target, out angle, out distance);
         }
     }
 }

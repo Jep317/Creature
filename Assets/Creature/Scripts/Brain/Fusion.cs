@@ -15,6 +15,8 @@ namespace Creature.Brain
         public float DominanceWeight; // importance pour déterminer le comportement dominant
         /// <summary>Des propositions de ce canal peuvent-elles être fusionnées ? (une direction oui, « manger » non)</summary>
         public bool Combinable = true;
+        /// <summary>Ancien canal sans organe (regard) : gardé pour relire les anciens fichiers, caché dans l'éditeur.</summary>
+        public bool Hidden;
         public Func<float[], float[]> ToVec;
         public Func<float[], float[]> FromVec;
 
@@ -36,19 +38,25 @@ namespace Creature.Brain
             });
             Add(new ChannelDef
             {
-                Name = "turn", Label = "Rotation", VecSize = 1, DominanceWeight = 0.6f,
+                Name = "turn", Label = "Orientation", VecSize = 1, DominanceWeight = 0.6f,
                 ToVec = v => new[] { v[0] },
                 FromVec = v => new[] { v[0] }
             });
             Add(new ChannelDef
             {
-                Name = "look", Label = "Regard", VecSize = 2, DominanceWeight = 0.3f,
+                Name = "look", Label = "Regard (ancien)", VecSize = 2, DominanceWeight = 0.3f, Hidden = true,
                 ToVec = v => new[] { (float)Math.Sin(v[0]), (float)Math.Cos(v[0]) },
                 FromVec = v => new[] { (float)Math.Atan2(v[0], v[1]) }
             });
             Add(new ChannelDef
             {
                 Name = "eat", Label = "Manger", VecSize = 1, DominanceWeight = 1f, Combinable = false,
+                ToVec = v => new[] { 1f },
+                FromVec = v => new float[0]
+            });
+            Add(new ChannelDef
+            {
+                Name = "sleep", Label = "Dormir", VecSize = 1, DominanceWeight = 1f, Combinable = false,
                 ToVec = v => new[] { 1f },
                 FromVec = v => new float[0]
             });
@@ -72,6 +80,7 @@ namespace Creature.Brain
         public string Channel;
         public float Weight;          // activation effective
         public float[] Values;        // paramètres de l'action (angle, vitesse...)
+        public float Target;          // cible visée (0 = aucune)
         public BlockState Blocked;    // inhibée ou supprimée par un lien
         public float Contribution;    // part dans la commande finale (0..1), calculée par la fusion
         public ResolverRuntime FromResolver; // proposition émise par un sélecteur / combinateur (sinon par un comportement)
@@ -88,6 +97,7 @@ namespace Creature.Brain
         public bool Active;
         public float[] Values = new float[0];
         public float Strength;
+        public float Target;          // cible de la proposition qui contribue le plus (0 = aucune)
     }
 
     /// <summary>

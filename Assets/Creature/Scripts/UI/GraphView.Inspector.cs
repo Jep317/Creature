@@ -170,7 +170,7 @@ namespace Creature.UI
                 row.style.flexWrap = Wrap.Wrap;
                 foreach (var def in defs)
                 {
-                    if (def.Category != cat) continue;
+                    if (def.Category != cat || def.Hidden) continue;
                     var dd = def;
                     var btn = Small(def.Label, () => AddNodeOfType(b, dd));
                     btn.tooltip = NodeHelp(def);
@@ -224,8 +224,8 @@ namespace Creature.UI
 
             if (n.Def.IsPortIn || n.Def.IsPortOut)
             {
-                var types = new List<string> { "val", "act", "dir" };
-                var tlabels = new List<string> { "Valeur", "Activation", "Direction" };
+                var types = new List<string> { "val", "act", "dir", "cible" };
+                var tlabels = new List<string> { "Valeur", "Activation", "Direction", "Cible" };
                 Row("Type", HudView.Dropdown(tlabels, types.IndexOf(NodeLibrary.PortType(nd)), i =>
                 {
                     if (i < 0) return;
@@ -379,6 +379,31 @@ namespace Creature.UI
         /// <summary>Banque des autres blocs : états internes, sélecteurs, combinateurs. Rien n'est câblé à l'ajout.</summary>
         void BuildBlockBank()
         {
+            foreach (OrganFamily fam in System.Enum.GetValues(typeof(OrganFamily)))
+            {
+                Section(fam == OrganFamily.Sense ? "Organes des sens" : "Organes d'action");
+                Note(fam == OrganFamily.Sense
+                    ? "Ce que la créature peut percevoir du monde. Sans un sens, ses signaux restent à 0 et la partie du corps disparaît."
+                    : "Ce que le corps sait faire. Les commandes du cerveau n'ont d'effet que si l'organe est là ; il rend compte de ce qu'il fait (retours).");
+                foreach (var o in OrganLibrary.Physical)
+                {
+                    if (o.Family != fam) continue;
+                    var od = o;
+                    bool present = OrganLibrary.Has(sim.BrainData, o.Id);
+                    var row = BankRow(o.Label + (o.Part != null ? " (" + o.Part + ")" : "") + (present ? "  ✓" : ""),
+                        fam == OrganFamily.Sense ? COrganSense : COrganAction);
+                    var add = Small("Ajouter", () =>
+                    {
+                        string err = OrganLibrary.Add(sim.BrainData, od.Id);
+                        if (err != null) { Show(err); return; }
+                        Show(od.Label + " ajouté" + (od.Family == OrganFamily.Sense ? " : ses signaux peuvent être lus." : " : ses canaux reçoivent les commandes."));
+                        sim.ApplyEdit(true);
+                    });
+                    add.SetEnabled(!present);
+                    row.Add(add);
+                    Note(o.Description);
+                }
+            }
             foreach (StateFamily fam in System.Enum.GetValues(typeof(StateFamily)))
             {
                 Section(fam == StateFamily.Sensation ? "Sensations internes" : "États émotionnels");
@@ -387,7 +412,7 @@ namespace Creature.UI
                     : "États internes qui évoluent avec le temps. Ils ne décident rien : ils reçoivent des influences (↑) et en transmettent par leurs sorties.");
                 foreach (var def in StateLibrary.All)
                 {
-                    if (def.Family != fam) continue;
+                    if (def.Family != fam || def.Hidden) continue;
                     var dd = def;
                     bool present = false;
                     if (sim.BrainData.states != null) foreach (var st in sim.BrainData.states) if (st != null && st.kind == def.Kind) present = true;
@@ -407,6 +432,7 @@ namespace Creature.UI
                  "Chaque canal peut avoir le sien : ce n'est pas un arbitre central. Sans eux, la règle du canal de la couche motrice s'applique comme avant.");
             foreach (var ch in ChannelDef.All)
             {
+                if (ch.Hidden) continue;
                 var c = ch;
                 var row = BankRow(ch.Label, new Color(0.55f, 0.64f, 0.86f));
                 row.Add(Small("Sélecteur", () => AddResolverBlock("selector", c.Name)));
@@ -445,6 +471,16 @@ namespace Creature.UI
         /// <summary>Retire un comportement du cerveau (il reste dans la banque), avec ses câbles.</summary>
         void RemoveBlock(string instance)
         {
+            var organ = OrganLibrary.OfBlock(instance);
+            if (organ != null)
+            {
+                int n = OrganLibrary.Remove(sim.BrainData, organ.Id);
+                selectedBlock = null;
+                Show(organ.Label + " retiré : la créature perd " + (organ.Part != null ? "ses " + organ.Part : "cette capacité") +
+                     (n > 0 ? $" ({n} câble(s) retiré(s))" : "") + ". Il reste disponible dans la banque (+ Bloc).");
+                sim.ApplyEdit(true);
+                return;
+            }
             if (sim.Brain.FindState(instance) != null || sim.Brain.FindResolver(instance) != null)
             {
                 string name = sim.Brain.BlockName(instance);
@@ -474,7 +510,7 @@ namespace Creature.UI
                 Show("Câble supprimé.");
                 sim.ApplyEdit(true);
             }
-            else if (selectedBlock != null && !IsLayer(selectedBlock))
+            else if (selectedBlock != null && (!IsLayer(selectedBlock) || OrganLibrary.OfBlock(selectedBlock) != null))
                 RemoveBlock(selectedBlock);
         }
 
@@ -749,24 +785,41 @@ namespace Creature.UI
 
         // ---------- Bloc sélectionné dans la vue générale ----------
 
+        void BuildOrganInspector(OrganDef o)
+        {
+            bool sense = o.Family == OrganFamily.Sense;
+            Title(o.Label);
+            var sub = HudView.Text((sense ? "Organe des sens" : "Organe d'action") + (o.Part != null ? " · " + o.Part : ""), 10, false, sense ? COrganSense : COrganAction);
+            inspector.Add(sub);
+            Note(o.Description);
+            if (sense)
+                Note("Ses signaux se lisent par un nœud Perception dans un comportement, ou se câblent depuis ses lignes (entrée, ↑, inhibition). " +
+                     "Les lignes « ◎ » sont des cibles : un objet perçu, à donner à Aller vers, S'éloigner de ou S'orienter vers.");
+            else
+            {
+                Note("Reçoit les commandes de ses canaux (" + string.Join(", ", System.Array.ConvertAll(o.Channels, c => ChannelDef.Get(c)?.Label ?? c)) +
+                     "). Clic sur la règle (▾) d'un canal pour choisir comment fusionner les commandes qui arrivent directement ; un sélecteur ou un combinateur placé avant fait sa propre résolution. " +
+                     "Les lignes de retour disent ce que l'organe a fait : le cerveau décide quoi en faire.");
+                var live = Note("");
+                live.style.color = HudView.TextColor;
+                inspectorUpdaters.Add(() => live.text = WhyText(null));
+            }
+            string bid = o.BlockId;
+            ButtonRow(Small("Retirer cet organe (Suppr)", () => RemoveBlock(bid)), Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
+        }
+
         void BuildBlockInspector(string id)
         {
             var bd = sim.BrainData;
+            var organ = OrganLibrary.OfBlock(id);
+            if (organ != null) { BuildOrganInspector(organ); return; }
             if (IsLayer(id))
             {
                 bool motor = id == BrainRuntime.MotorId;
-                Title(motor ? "Couche motrice" : id == InternalId ? "Sensations internes" : "Perceptions");
+                Title(motor ? "Couche motrice" : "Perceptions");
                 Note(motor
-                    ? "Reçoit les commandes, canal par canal (déplacement, rotation, regard, manger), et les transforme en actions du corps. Chaque canal a sa règle pour les commandes qui arrivent directement : clic sur la règle (▾) pour en changer. Un sélecteur ou un combinateur placé avant un canal fait sa propre résolution. Aucun arbitre central : tout ce qui arrive non bloqué contribue."
-                    : id == InternalId
-                    ? "Les capteurs internes du corps (faim, fatigue, douleur, soif), séparés des perceptions du monde. Ce sont des signaux : les comportements fournis les lisent par leurs nœuds Perception (pointillés gris), rien n'a changé pour eux. Pour un bloc avec dynamique réglable et influences (↑), ajoute la sensation depuis la banque (+ Bloc) : c'est la même valeur."
-                    : "Ce que les capteurs perçoivent du monde (vue, obstacles, toucher, lieux) et du corps en mouvement (proprioception), rangé par famille. Les comportements les lisent par leurs nœuds Perception (pointillés gris). Une perception peut aussi être câblée sur une entrée, un ↑ ou une inhibition. Survol d'une ligne : nom technique du signal.");
-                if (motor)
-                {
-                    var live = Note("");
-                    live.style.color = HudView.TextColor;
-                    inspectorUpdaters.Add(() => live.text = WhyText(null));
-                }
+                    ? "Les commandes arrivent maintenant aux organes d'action (Se déplacer, Manger, Dormir)."
+                    : "Les signaux viennent maintenant des organes des sens (Vue, Toucher) et des sensations (Faim, Fatigue, Douleur).");
                 ButtonRow(Small("← Composition", () => { selectedBlock = null; BuildInspector(); }));
                 return;
             }

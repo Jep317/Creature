@@ -241,7 +241,7 @@ namespace Creature.Brain
         }
 
         /// <summary>Type d'un signal de perception : une direction si son nom contient "angle", sinon une valeur.</summary>
-        public static string SenseType(string signal) => signal != null && signal.Contains("angle") ? "dir" : "val";
+        public static string SenseType(string signal) => signal == null ? "val" : signal.EndsWith(".cible") ? "cible" : signal.Contains("angle") ? "dir" : "val";
 
         /// <summary>Type attendu par une entrée (nœud port_in, ou lecture de capteur, que seule une suppression peut viser).</summary>
         public static string InputType(BrainRuntime brain, Endpoint e)
@@ -266,9 +266,11 @@ namespace Creature.Brain
                 case "val": return "Valeur";
                 case "dir": return "Direction";
                 case "cmd:move": return "Commande Déplacement";
-                case "cmd:look": return "Commande Regard";
-                case "cmd:turn": return "Commande Rotation";
+                case "cible": return "Cible";
+                case "cmd:look": return "Commande Regard (ancien)";
+                case "cmd:turn": return "Commande Orientation";
                 case "cmd:eat": return "Commande Manger";
+                case "cmd:sleep": return "Commande Dormir";
                 case "cmd": return "Commande";
             }
             return t ?? "?";

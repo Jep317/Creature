@@ -62,6 +62,7 @@ namespace Creature.Brain
         public string Label;
         public StateFamily Family;
         public bool Body;            // sensation liée au corps : c'est le corps qui la fait évoluer
+        public bool Hidden;          // absente de la banque (soif : pas encore d'eau)
         public string Description;
         public string Dynamics;      // phrase qui décrit la dynamique préconfigurée
         public float Initial, Min, Max = 1f, Rate, Decay, Baseline, Sensitivity = 1f, High = 0.7f;
@@ -94,13 +95,13 @@ namespace Creature.Brain
             Add(new StateDef { Kind = "faim", Label = "Faim", Family = StateFamily.Sensation, Body = true, Initial = 0.5f, Rate = 0.02f,
                 Description = "Besoin de manger de l'individu.",
                 Dynamics = "Augmente avec le temps (vitesse). Chaque repas la fait baisser." });
-            Add(new StateDef { Kind = "fatigue", Label = "Fatigue", Family = StateFamily.Sensation, Body = true, Initial = 0.1f, Rate = 0.03f, Decay = 0.08f,
-                Description = "Fatigue physique de l'individu.",
-                Dynamics = "Augmente en marchant (vitesse × effort), diminue au repos (retour)." });
+            Add(new StateDef { Kind = "fatigue", Label = "Fatigue", Family = StateFamily.Sensation, Body = true, Initial = 0.1f, Rate = 0.02f, Decay = 0.04f,
+                Description = "Sensation du manque de vigueur de l'individu.",
+                Dynamics = "La vigueur baisse en se déplaçant (vitesse : à la course ; moitié en marchant, triple en sprint), remonte un peu à l'arrêt et vite en dormant (retour). À zéro : sommeil forcé, puis mort si cela recommence sans vrai sommeil." });
             Add(new StateDef { Kind = "douleur", Label = "Douleur", Family = StateFamily.Sensation, Body = true, Decay = 0.6f,
                 Description = "Douleur ressentie par le corps.",
                 Dynamics = "Monte au maximum au contact d'un danger, redescend ensuite (retour)." });
-            Add(new StateDef { Kind = "soif", Label = "Soif", Family = StateFamily.Sensation, Body = true, Initial = 0.3f, Rate = 0.01f,
+            Add(new StateDef { Kind = "soif", Label = "Soif", Family = StateFamily.Sensation, Body = true, Hidden = true, Initial = 0.3f, Rate = 0.01f,
                 Description = "Besoin de boire de l'individu. Il n'y a pas encore d'eau dans l'arène : rien ne la fait baisser, sauf un câble ou un reset.",
                 Dynamics = "Augmente avec le temps (vitesse)." });
             // États émotionnels : propres au cerveau.

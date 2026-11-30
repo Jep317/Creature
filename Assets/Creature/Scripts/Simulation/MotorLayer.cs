@@ -5,28 +5,35 @@ using UnityEngine;
 namespace Creature.Simulation
 {
     /// <summary>
-    /// Couche motrice : reçoit les commandes finales de chaque canal et les applique au corps.
-    /// Le cerveau décide ; le moteur exécute. La direction demandée passe par le pilote local
-    /// (évitement immédiat des obstacles, réglable dans la composition), puis par le contrôleur de locomotion.
-    /// Regarder et manger sont gérés ici (yeux, bouche, consommation de la nourriture).
-    /// Le moteur ne résout pas les impasses : il rend compte au cerveau (signaux moteur.*), qui décide.
+    /// Organes d'action : reçoivent les commandes finales de chaque canal et les appliquent au corps.
+    /// Le cerveau décide ; les organes exécutent, seulement s'ils sont présents :
+    /// - Se déplacer (move, turn) : la direction passe par le pilote local (évitement immédiat des obstacles),
+    ///   puis par le contrôleur de locomotion ; l'allure (marche, course, sprint) découle de la vitesse demandée ;
+    /// - Manger (eat) : mange ce qui est touché ;
+    /// - Dormir (sleep) : immobile, aveugle, la vigueur remonte vite. Le corps peut aussi s'effondrer (sommeil forcé).
+    /// Les organes ne résolvent pas les impasses : ils rendent compte au cerveau (deplacer.*, manger.*, dormir.*), qui décide.
     /// </summary>
     public sealed class MotorLayer
     {
         public float EatDuration = 0.6f;
         public float EatCooldown = 0.4f;
         public float EatSatiety = 0.6f;
+        public float ReportPulse = 1f;     // s : durée d'un retour ponctuel (a mangé, rien à manger)
+        public float ArriveDistance = 0.6f; // m (jusqu'à la surface de la cible) : arrivée
 
         public bool Eating => eatTimer > 0f;
+        public bool Sleeping { get; private set; }
         public int MealsEaten { get; private set; }
         public string LastEvent { get; private set; } = "";
+        /// <summary>Allure réalisée au dernier pas (voir Gaits.Of).</summary>
+        public int Gait { get; private set; }
 
         /// <summary>Réglages de la composition courante (évitement moteur...). null = valeurs par défaut.</summary>
         public MotorSettings Settings;
         public readonly LocalSteering Steering = new LocalSteering();
 
-        // Compte rendu moteur (lu par le cerveau au pas suivant)
-        public float BlockedRamp = 2f;     // s de quasi-immobilité (alors qu'on demande d'avancer) pour moteur.bloque = 1
+        // Compte rendu (lu par le cerveau au pas suivant)
+        public float BlockedRamp = 2f;     // s de quasi-immobilité (alors qu'on demande d'avancer) pour deplacer.bloque = 1
         public float BlockedRelease = 0.5f;
         public float Progress { get; private set; } = 1f;
         public float Blocked { get; private set; }
@@ -35,8 +42,10 @@ namespace Creature.Simulation
         public Vector3 IntentWorld { get; private set; }
         public Vector3 SteeredWorld { get; private set; }
 
-        float eatTimer, cooldown;
-        float requested;   // vitesse demandée au dernier pas (m/s)
+        float eatTimer, cooldown, ateTimer, emptyTimer;
+        float requested;    // vitesse demandée au dernier pas (m/s)
+        float moveTarget;   // cible du déplacement au dernier pas (0 = aucune)
+        bool targetStill;   // la commande retenue demande l'arrêt près de sa cible
 
         public void Reset()
         {
@@ -44,41 +53,63 @@ namespace Creature.Simulation
             Progress = 1f;
             Blocked = 0f;
             requested = 0f;
+            moveTarget = 0f;
+            targetStill = false;
+            Gait = 0;
+            Sleeping = false;
             IntentWorld = SteeredWorld = Vector3.zero;
-            eatTimer = cooldown = 0f;
+            eatTimer = cooldown = ateTimer = emptyTimer = 0f;
             MealsEaten = 0;
             LastEvent = "";
         }
 
         public void Apply(Dictionary<string, ChannelCommand> cmds, CreatureBody body, ILocomotionController loco,
-            InternalState inner, float dt)
+            InternalState inner, System.Func<string, bool> has, float dt)
         {
+            // Sommeil : demandé par le bloc Dormir, ou imposé par l'épuisement
+            bool wantSleep = has("dormir") && cmds.TryGetValue("sleep", out var sl) && sl.Active && sl.Strength >= 0.5f;
+            if (wantSleep && !Sleeping) LastEvent = "s'endort";
+            Sleeping = wantSleep || inner.ForcedSleep;
+
             // Déplacement
             Vector2 desired = Vector2.zero;
-            if (cmds.TryGetValue("move", out var move) && move.Active && move.Values.Length >= 2)
-                desired = new Vector2(Mathf.Sin(move.Values[0]), Mathf.Cos(move.Values[0])) * Mathf.Clamp01(move.Values[1]);
             float turn = 0f;
-            if (cmds.TryGetValue("turn", out var tc) && tc.Active && tc.Values.Length >= 1) turn = tc.Values[0];
-            if (Eating) desired = Vector2.zero; // on ne marche pas en mangeant
+            moveTarget = 0f;
+            targetStill = false;
+            bool legs = has("deplacer");
+            if (legs && cmds.TryGetValue("move", out var move) && move.Active && move.Values.Length >= 2)
+            {
+                float speed = Mathf.Clamp01(move.Values[1]);
+                // le sprint est limité : sans souffle, on ne dépasse pas la course
+                if (inner.SprintExhausted) speed = Mathf.Min(speed, Gaits.Speeds[1]);
+                desired = new Vector2(Mathf.Sin(move.Values[0]), Mathf.Cos(move.Values[0])) * speed;
+                moveTarget = move.Target;
+                targetStill = speed < 0.01f;
+            }
+            if (legs && cmds.TryGetValue("turn", out var tc) && tc.Active && tc.Values.Length >= 1) turn = tc.Values[0];
+            if (Eating || Sleeping) { desired = Vector2.zero; turn = 0f; } // on ne marche pas en mangeant ni en dormant
             var settings = Settings ?? new MotorSettings();
             var steered = Steering.Steer(desired, body.transform, settings.localAvoidance, settings.avoidanceStrength, dt);
             requested = Mathf.Clamp01(desired.magnitude) * loco.MaxSpeed;
+            Gait = Gaits.Of(Mathf.Clamp01(steered.magnitude));
             IntentWorld = ToWorld(body.transform, desired);
             SteeredWorld = ToWorld(body.transform, steered);
             loco.Drive(steered, turn, dt);
 
-            // Regard
-            if (cmds.TryGetValue("look", out var look) && look.Active && look.Values.Length >= 1) body.SetLook(look.Values[0]);
-            else body.SetLook(desired.sqrMagnitude > 0.01f ? Mathf.Atan2(desired.x, desired.y) : 0f);
+            // Regard : pas d'organe ; les yeux suivent la direction de marche (affichage seulement)
+            body.SetLook(desired.sqrMagnitude > 0.01f ? Mathf.Atan2(desired.x, desired.y) : 0f);
+            body.SetAsleep(Sleeping);
 
             // Manger (action ponctuelle : un déclenchement, une durée, puis une pause)
             cooldown = Mathf.Max(0f, cooldown - dt);
+            ateTimer = Mathf.Max(0f, ateTimer - dt);
+            emptyTimer = Mathf.Max(0f, emptyTimer - dt);
             if (eatTimer > 0f)
             {
                 eatTimer -= dt;
                 if (eatTimer <= 0f) cooldown = EatCooldown;
             }
-            else if (cooldown <= 0f && cmds.TryGetValue("eat", out var eat) && eat.Active && eat.Strength >= 0.5f)
+            else if (!Sleeping && has("manger") && cooldown <= 0f && cmds.TryGetValue("eat", out var eat) && eat.Active && eat.Strength >= 0.5f)
             {
                 eatTimer = EatDuration;
                 var food = body.LastTouched[(int)StimulusKind.Food];
@@ -87,9 +118,14 @@ namespace Creature.Simulation
                     food.Consume();
                     inner.Eat(EatSatiety);
                     MealsEaten++;
+                    ateTimer = ReportPulse;
                     LastEvent = "a mangé " + food.name;
                 }
-                else LastEvent = "mâche dans le vide";
+                else
+                {
+                    emptyTimer = ReportPulse;
+                    LastEvent = "mâche dans le vide";
+                }
             }
             float open = eatTimer > 0f ? Mathf.Abs(Mathf.Sin((EatDuration - eatTimer) / EatDuration * Mathf.PI * 3f)) : 0f;
             body.SetMouthOpen(open);
@@ -103,14 +139,15 @@ namespace Creature.Simulation
         }
 
         /// <summary>
-        /// Compte rendu du dernier déplacement, écrit sur le tableau des signaux avant le pas du cerveau.
-        /// Ce ne sont que des mesures : aucune décision n'est prise ici.
-        /// moteur.progression : vitesse obtenue dans la direction voulue par le cerveau / vitesse demandée (1 si rien n'est demandé) ;
-        /// moteur.ecart : correction appliquée par le pilote local (rad, + = vers la droite) ;
-        /// moteur.gene : encombrement dans la direction voulue (0 libre, 1 obstacle au contact) ;
-        /// moteur.bloque : monte quand le corps n'avance presque pas alors qu'on lui demande d'avancer.
+        /// Compte rendu des organes d'action, écrit sur le tableau des signaux avant le pas du cerveau.
+        /// Ce ne sont que des mesures : aucune décision n'est prise ici. Un organe absent n'écrit rien (0).
+        /// deplacer.en_route : avance vers ce qui est demandé ; deplacer.arrive : la cible est atteinte ;
+        /// deplacer.bloque : monte quand le corps n'avance presque pas alors qu'on lui demande d'avancer ;
+        /// deplacer.sprint_epuise : plus de souffle pour sprinter.
+        /// manger.a_mange / manger.rien : pendant 1 s après un repas / une bouchée dans le vide.
+        /// dormir.endormi : endormie (volontairement ou de force).
         /// </summary>
-        public void Report(SignalBoard board, CreatureBody body, float dt)
+        public void Report(SignalBoard board, CreatureBody body, InternalState inner, TargetRegistry targets, System.Func<string, bool> has, float dt)
         {
 #if UNITY_6000_0_OR_NEWER
             var v = body.Rb.linearVelocity;
@@ -129,10 +166,19 @@ namespace Creature.Simulation
             bool stalled = asked && horiz.magnitude < 0.25f * requested;
             Blocked = stalled ? Mathf.Min(1f, Blocked + dt / BlockedRamp) : Mathf.Max(0f, Blocked - dt / BlockedRelease);
 
-            board.Set("moteur.progression", Progress);
-            board.Set("moteur.ecart", Steering.Deviation);
-            board.Set("moteur.gene", Steering.Hindrance);
-            board.Set("moteur.bloque", Blocked);
+            bool arrived = false;
+            if (moveTarget != 0f && targets.Locate(moveTarget, out _, out float dist))
+                arrived = dist <= ArriveDistance || (targetStill && dist <= ArriveDistance + 1.5f);
+
+            bool legs = has("deplacer");
+            board.Set("deplacer.en_route", legs && asked && Progress > 0.3f && Blocked < 0.5f ? 1f : 0f);
+            board.Set("deplacer.arrive", legs && arrived ? 1f : 0f);
+            board.Set("deplacer.bloque", legs ? Blocked : 0f);
+            board.Set("deplacer.sprint_epuise", legs && inner.SprintExhausted ? 1f : 0f);
+            bool mouth = has("manger");
+            board.Set("manger.a_mange", mouth && ateTimer > 0f ? 1f : 0f);
+            board.Set("manger.rien", mouth && emptyTimer > 0f ? 1f : 0f);
+            board.Set("dormir.endormi", has("dormir") && Sleeping ? 1f : 0f);
         }
     }
 }

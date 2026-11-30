@@ -26,7 +26,7 @@ namespace Creature.Simulation
 
         // Jambes : segments visuels repositionnés à chaque pas
         public Transform ThighL, ShinL, FootL, ThighR, ShinR, FootR;
-        public Transform ArmL, ArmR, PupilL, PupilR, Mouth;
+        public Transform ArmL, ArmR, PupilL, PupilR, Mouth, EyeL, EyeR;
 
         // Contacts physiques depuis la dernière lecture des capteurs
         public readonly bool[] Touching = new bool[Stimulus.KindCount];
@@ -70,6 +70,7 @@ namespace Creature.Simulation
             var black = new Color(0.08f, 0.08f, 0.1f);
             var eyeL = Visuals.Prim(PrimitiveType.Sphere, "Oeil G", Visual, new Vector3(-0.15f, 0.16f, 0.36f), Vector3.one * 0.2f, white, false);
             var eyeR = Visuals.Prim(PrimitiveType.Sphere, "Oeil D", Visual, new Vector3(0.15f, 0.16f, 0.36f), Vector3.one * 0.2f, white, false);
+            EyeL = eyeL.transform; EyeR = eyeR.transform;
             PupilL = Visuals.Prim(PrimitiveType.Sphere, "Pupille G", eyeL.transform, new Vector3(0f, 0f, 0.38f), Vector3.one * 0.45f, black, false).transform;
             PupilR = Visuals.Prim(PrimitiveType.Sphere, "Pupille D", eyeR.transform, new Vector3(0f, 0f, 0.38f), Vector3.one * 0.45f, black, false).transform;
             Mouth = Visuals.Prim(PrimitiveType.Sphere, "Bouche", Visual, new Vector3(0f, -0.1f, 0.43f), new Vector3(0.18f, 0.04f, 0.08f), new Color(0.45f, 0.08f, 0.1f), false).transform;
@@ -117,6 +118,25 @@ namespace Creature.Simulation
             var p = new Vector3(Mathf.Sin(a) * 0.3f, 0f, 0.25f + Mathf.Cos(a) * 0.13f);
             PupilL.localPosition = Vector3.Lerp(PupilL.localPosition, p, 0.3f);
             PupilR.localPosition = Vector3.Lerp(PupilR.localPosition, p, 0.3f);
+        }
+
+        bool asleep;
+
+        /// <summary>Endormie : les yeux se ferment.</summary>
+        public void SetAsleep(bool on)
+        {
+            if (on == asleep) return;
+            asleep = on;
+            var sc = on ? new Vector3(0.2f, 0.03f, 0.2f) : Vector3.one * 0.2f;
+            EyeL.localScale = sc; EyeR.localScale = sc;
+        }
+
+        /// <summary>Parties du corps visibles selon les organes : yeux (Vue), bras (Toucher), bouche (Manger).</summary>
+        public void SetOrgans(bool eyes, bool arms, bool mouth)
+        {
+            if (EyeL.gameObject.activeSelf != eyes) { EyeL.gameObject.SetActive(eyes); EyeR.gameObject.SetActive(eyes); }
+            if (ArmL.gameObject.activeSelf != arms) { ArmL.gameObject.SetActive(arms); ArmR.gameObject.SetActive(arms); }
+            if (Mouth.gameObject.activeSelf != mouth) Mouth.gameObject.SetActive(mouth);
         }
 
         public void SetMouthOpen(float open)

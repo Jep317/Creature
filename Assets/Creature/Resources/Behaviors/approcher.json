@@ -3,7 +3,7 @@
   "name": "Approcher un individu",
   "icon": "+",
   "color": "#D45D9E",
-  "description": "Quand la créature voit l'autre individu, elle le regarde et va vers lui en ralentissant, puis reste à côté de lui. (L'individu est pour l'instant un passant scripté, pas une seconde créature.)",
+  "description": "Quand la créature voit l'autre individu, elle va vers lui en ralentissant, puis reste à côté de lui. (L'individu est pour l'instant un passant scripté, pas une seconde créature.)",
   "nodes": [
     {
       "id": "vue",
@@ -14,20 +14,12 @@
       "y": 0
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "label": "Direction individu",
-      "signal": "vision.individu.angle",
+      "label": "Individu",
+      "signal": "vision.individu.cible",
       "x": 0,
       "y": 110
-    },
-    {
-      "id": "distance",
-      "type": "sense",
-      "label": "Distance individu",
-      "signal": "vision.individu.distance",
-      "x": 0,
-      "y": 220
     },
     {
       "id": "envie",
@@ -43,51 +35,29 @@
       ]
     },
     {
-      "id": "vitesse",
-      "type": "map",
-      "label": "Ralentir en arrivant",
-      "x": 220,
-      "y": 220,
+      "id": "aller",
+      "type": "goto",
+      "label": "Aller vers",
+      "x": 440,
+      "y": 40,
       "parameters": [
         {
-          "key": "inMin",
-          "value": 1.0
-        },
-        {
-          "key": "inMax",
-          "value": 4.0
-        },
-        {
-          "key": "outMin",
+          "key": "allure",
           "value": 0.0
         },
         {
-          "key": "outMax",
-          "value": 0.8
+          "key": "arret",
+          "value": 1.0
         }
       ]
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
-      "x": 440,
-      "y": 40
-    },
-    {
-      "id": "look",
-      "type": "look",
-      "label": "Regarder vers",
-      "x": 440,
-      "y": 180
-    },
-    {
-      "id": "out_direction",
+      "id": "out_individu",
       "type": "port_out",
-      "label": "Direction de l'individu",
-      "portType": "dir",
-      "x": 660,
-      "y": 110
+      "label": "Individu",
+      "portType": "cible",
+      "x": 440,
+      "y": 190
     }
   ],
   "wires": [
@@ -97,43 +67,23 @@
       "toPort": "a"
     },
     {
-      "from": "distance",
-      "to": "vitesse",
-      "toPort": "in"
-    },
-    {
       "from": "envie",
-      "to": "move",
+      "to": "aller",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "move",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "aller",
+      "toPort": "cible"
     },
     {
-      "from": "vitesse",
-      "to": "move",
-      "toPort": "speed"
-    },
-    {
-      "from": "envie",
-      "to": "look",
-      "toPort": "activation"
-    },
-    {
-      "from": "angle",
-      "to": "look",
-      "toPort": "angle"
-    },
-    {
-      "from": "angle",
-      "to": "out_direction",
+      "from": "cible",
+      "to": "out_individu",
       "toPort": "valeur"
     },
     {
       "from": "envie",
-      "to": "out_direction",
+      "to": "out_individu",
       "toPort": "intensite"
     }
   ],
@@ -146,18 +96,18 @@
       "max": 1
     },
     {
-      "label": "Distance d'arrêt",
-      "node": "vitesse",
-      "key": "inMin",
-      "min": 0.3,
+      "label": "Distance d'arrêt (m)",
+      "node": "aller",
+      "key": "arret",
+      "min": 0,
       "max": 3
     },
     {
-      "label": "Vitesse",
-      "node": "vitesse",
-      "key": "outMax",
+      "label": "Allure (0 marcher, 1 courir, 2 sprinter)",
+      "node": "aller",
+      "key": "allure",
       "min": 0,
-      "max": 1
+      "max": 2
     }
   ]
 }

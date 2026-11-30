@@ -403,8 +403,14 @@ namespace Creature.UI
             string others = "";
             foreach (var c in brain.Contributors) if (c != dom) others += (others.Length > 0 ? ", " : "") + c.Name;
             dominantLabel.text = dom != null ? "Dominant : " + dom.Name + (others.Length > 0 ? "   ·   aussi : " + others : "") : "Aucun comportement n'agit";
-            eventLabel.text = $"Faim {sim.Inner.Hunger:0.00} · douleur {sim.Inner.Pain:0.00} · fatigue {sim.Inner.Fatigue:0.00} · repas {sim.Motor.MealsEaten}"
-                + (sim.Motor.LastEvent.Length > 0 ? " · dernier événement : " + sim.Motor.LastEvent : "")
+            var inner = sim.Inner;
+            string ev = inner.LastEvent.Length > 0 ? inner.LastEvent : sim.Motor.LastEvent;
+            eventLabel.text = $"Corps : faim {inner.Hunger:0.00} · douleur {inner.Pain:0.00} · vigueur {inner.Vigour:0.00} · souffle {inner.Breath:0.00} · {Gaits.Label(sim.Motor.Gait)}"
+                + (sim.Motor.Sleeping ? (inner.ForcedSleep ? " · effondrée (sommeil forcé)" : " · endormie") : "")
+                + (inner.ExhaustedOnce ? " · déjà épuisée une fois" : "")
+                + (inner.SprintExhausted ? " · sprint épuisé" : "")
+                + " · repas " + sim.Motor.MealsEaten
+                + (ev.Length > 0 ? " · dernier événement : " + ev : "")
                 + " · " + sim.Locomotion.Name;
         }
 
@@ -442,8 +448,10 @@ namespace Creature.UI
                     signalRows[name] = r;
                 }
                 float val = sim.Board.Get(name);
-                r.label.text = val.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-                r.bar.style.width = Length.Percent(Mathf.Clamp01(Mathf.Abs(val)) * 100f);
+                bool target = name.EndsWith(".cible");
+                r.label.text = target ? (Mathf.Abs(val) < 0.5f ? "aucune" : "◎ " + sim.Targets.Describe(val))
+                                      : val.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                r.bar.style.width = Length.Percent(target ? (Mathf.Abs(val) < 0.5f ? 0f : 100f) : Mathf.Clamp01(Mathf.Abs(val)) * 100f);
                 r.bar.style.backgroundColor = Mathf.Abs(val) > 0.001f ? Accent : new Color(0f, 0f, 0f, 0f);
             }
         }

@@ -1,7 +1,7 @@
 {
   "id": "subsomption",
   "name": "Subsomption (Brooks)",
-  "description": "Inspiré de Brooks : les comportements les plus urgents inhibent le déplacement des autres (Fuir > Se nourrir > Chercher > Errer), et Fuir impose sa direction de fuite à l'entrée Direction d'Errer (suppression). Les obstacles sont contournés par le système moteur : le cerveau ne gère que les décisions. Pas d'arbitre : le câblage décide.",
+  "description": "Inspiré de Brooks : les comportements les plus urgents inhibent le déplacement des autres (Fuir > Se nourrir > Chercher > Errer), et Fuir impose sa direction de fuite à l'entrée Direction d'Errer (suppression). Les obstacles sont contournés par le système moteur : le cerveau ne gère que les décisions. Pas d'arbitre : le câblage décide. Dormir : quand la fatigue est forte, elle dort (immobile et aveugle).",
   "behaviors": [
     {
       "behavior": "errer",
@@ -26,6 +26,12 @@
       "instance": "senourrir",
       "gain": 1.0,
       "enabled": true
+    },
+    {
+      "behavior": "dormir",
+      "instance": "dormir",
+      "gain": 1.0,
+      "enabled": true
     }
   ],
   "links": [
@@ -33,7 +39,7 @@
       "id": "fuir>senourrir",
       "type": "inhibit",
       "source": "fuir",
-      "sourceNode": "move",
+      "sourceNode": "fuir",
       "target": "senourrir",
       "targetNode": "stop",
       "targetPort": "",
@@ -45,9 +51,9 @@
       "id": "fuir>chercher",
       "type": "inhibit",
       "source": "fuir",
-      "sourceNode": "move",
+      "sourceNode": "fuir",
       "target": "chercher",
-      "targetNode": "move",
+      "targetNode": "aller",
       "targetPort": "",
       "threshold": 0.15,
       "hold": 0.3,
@@ -59,7 +65,7 @@
       "source": "senourrir",
       "sourceNode": "stop",
       "target": "chercher",
-      "targetNode": "move",
+      "targetNode": "aller",
       "targetPort": "",
       "threshold": 0.15,
       "hold": 0.3,
@@ -71,7 +77,7 @@
       "source": "senourrir",
       "sourceNode": "stop",
       "target": "errer",
-      "targetNode": "move",
+      "targetNode": "avancer",
       "targetPort": "",
       "threshold": 0.15,
       "hold": 0.3,
@@ -81,9 +87,9 @@
       "id": "chercher>errer",
       "type": "inhibit",
       "source": "chercher",
-      "sourceNode": "move",
+      "sourceNode": "aller",
       "target": "errer",
-      "targetNode": "move",
+      "targetNode": "avancer",
       "targetPort": "",
       "threshold": 0.15,
       "hold": 0.3,
@@ -112,11 +118,11 @@
       "rule": "direct"
     },
     {
-      "channel": "look",
+      "channel": "eat",
       "rule": "direct"
     },
     {
-      "channel": "eat",
+      "channel": "sleep",
       "rule": "direct"
     }
   ],
@@ -126,7 +132,8 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "fuir"
+        "fuir",
+        "dormir"
       ]
     },
     {

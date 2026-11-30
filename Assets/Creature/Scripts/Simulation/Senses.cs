@@ -4,7 +4,8 @@ using UnityEngine;
 namespace Creature.Simulation
 {
     /// <summary>
-    /// États physiologiques de l'individu (faim, fatigue, douleur, soif). Évoluent avec le temps et le corps.
+    /// États physiologiques de l'individu : énergie, vigueur, douleur (et soif, sans effet). Ils tournent toujours,
+    /// même si la créature n'a pas le sens qui les ressent : elle peut mourir de faim ou d'épuisement sans le savoir.
     /// Ce sont des StateVariable : un bloc Sensation du cerveau s'y branche directement (même valeur, mêmes réglages),
     /// et les influences que le cerveau lui envoie (câbles ↑) s'ajoutent à leur évolution.
     /// Sans bloc, rien ne change par rapport à avant.
@@ -28,6 +29,37 @@ namespace Creature.Simulation
         public float EnergyDrainScale = 1f;
         float hungerShift;   // décalage cumulé de la sensation par les influences du cerveau
 
+        /// <summary>
+        /// Vigueur (0..1) : réserve physique. Elle baisse en se déplaçant (marche &lt; course &lt; sprint), remonte un peu à l'arrêt
+        /// et vite en dormant. La fatigue est la sensation qui en découle (fatigue = 1 - vigueur, plus les influences du cerveau).
+        /// Vigueur à zéro : la créature s'effondre dans un sommeil forcé (jusqu'à la moitié de sa vigueur) ;
+        /// un second épuisement d'affilée la tue (mode Niveaux). Un vrai sommeil mené jusqu'au bout efface l'épuisement passé.
+        /// Vitesse de dépense : réglage « vitesse » du bloc Fatigue (à la course) ; récupération : son réglage « retour ».
+        /// </summary>
+        public float Vigour { get; private set; }
+        public float VigourDrainScale = 1f;
+        public float SleepRecovery = 1.5f;    // × retour, en dormant
+        public float RestRecovery = 0.25f;    // × retour, immobile et éveillée
+        public float ForcedWake = 0.5f;       // vigueur à laquelle un sommeil forcé se termine
+        float fatigueShift;
+
+        /// <summary>Un épuisement a déjà eu lieu sans vrai sommeil depuis : le prochain est mortel.</summary>
+        public bool ExhaustedOnce { get; private set; }
+        /// <summary>Effondrée : dort de force, quoi que demande le cerveau.</summary>
+        public bool ForcedSleep { get; private set; }
+        /// <summary>Les règles autorisent la mort (mode Niveaux). Sinon, un second épuisement est seulement signalé.</summary>
+        public bool Lethal;
+        /// <summary>Cause de la mort par le corps (épuisement), null si vivante. Lu par le scénario.</summary>
+        public string DeathCause { get; private set; }
+        public string LastEvent { get; private set; } = "";
+
+        /// <summary>Souffle du sprint (0..1) : le sprint le vide en SprintDuration secondes, il se recharge ensuite.</summary>
+        public float Breath { get; private set; } = 1f;
+        public float SprintDuration = 4f;
+        public float BreathRecovery = 8f;     // s pour recharger entièrement
+        /// <summary>Plus de souffle : sprint impossible jusqu'à ce qu'il remonte à 60 %.</summary>
+        public bool SprintExhausted { get; private set; }
+
         /// <summary>Repas : l'énergie remonte, la faim ressentie baisse d'autant.</summary>
         public void Eat(float energy)
         {
@@ -42,13 +74,27 @@ namespace Creature.Simulation
             SyncHunger();
         }
 
+        public void SetVigour(float vigour)
+        {
+            Vigour = Mathf.Clamp01(vigour);
+            fatigueShift = 0f;
+            SyncFatigue();
+        }
+
         void SyncHunger()
         {
             HungerVar.Value = HungerVar.Min + (HungerVar.Max - HungerVar.Min) * (1f - Energy) + hungerShift;
             HungerVar.Clamp();
         }
+
+        void SyncFatigue()
+        {
+            FatigueVar.Value = FatigueVar.Min + (FatigueVar.Max - FatigueVar.Min) * (1f - Vigour) + fatigueShift;
+            FatigueVar.Clamp();
+        }
+
         public float Pain { get => PainVar.Value; set => PainVar.Value = value; }
-        public float Fatigue { get => FatigueVar.Value; set => FatigueVar.Value = value; }
+        public float Fatigue => FatigueVar.Value;
         public float Thirst { get => ThirstVar.Value; set => ThirstVar.Value = value; }
 
         /// <summary>Variable du corps pour un bloc Sensation (null si le corps ne l'a pas).</summary>
@@ -75,12 +121,23 @@ namespace Creature.Simulation
                 v.Influence = v.Trend = 0f;
             }
             EnergyDrainScale = 1f;
+            VigourDrainScale = 1f;
+            Lethal = false;
+            DeathCause = null;
+            LastEvent = "";
+            ExhaustedOnce = ForcedSleep = SprintExhausted = false;
+            Breath = 1f;
             float span = HungerVar.Max - HungerVar.Min;
             SetEnergy(span > 1e-5f ? 1f - (HungerVar.Value - HungerVar.Min) / span : 1f);
+            float fspan = FatigueVar.Max - FatigueVar.Min;
+            SetVigour(fspan > 1e-5f ? 1f - (FatigueVar.Value - FatigueVar.Min) / fspan : 1f);
         }
 
-        /// <summary>speed01 : vitesse de marche rapportée à la vitesse maximale (0 = immobile).</summary>
-        public void Update(float dt, bool touchingDanger, float speed01)
+        /// <summary>
+        /// Un pas du corps. gait : allure réalisée (0 arrêt, 1 marche, 2 course, 3 sprint, voir Gaits) ;
+        /// sleeping : endormie (volontairement ou de force).
+        /// </summary>
+        public void Update(float dt, bool touchingDanger, int gait, bool sleeping)
         {
             // Faim : sensation de l'énergie, qui baisse avec le temps (les repas la font remonter : couche motrice).
             {
@@ -91,16 +148,43 @@ namespace Creature.Simulation
                 SyncHunger();
                 h.Trend = dt > 0f ? (h.Value - before) / dt : 0f;
             }
+            // Fatigue : sensation de la vigueur.
+            {
+                var f = FatigueVar;
+                float before = f.Value;
+                float effort = gait == 1 ? 0.5f : gait == 2 ? 1f : gait == 3 ? 3f : 0f;
+                if (sleeping) Vigour += f.Decay * SleepRecovery * dt;
+                else if (effort <= 0f) Vigour += f.Decay * RestRecovery * dt;
+                else Vigour -= f.Rate * effort * VigourDrainScale * dt;
+                Vigour = Mathf.Clamp01(Vigour);
+                fatigueShift = Mathf.Clamp(fatigueShift + f.Sensitivity * f.Influence * dt, -1f, 1f);
+                SyncFatigue();
+                f.Trend = dt > 0f ? (f.Value - before) / dt : 0f;
+            }
+            // Épuisement : sommeil forcé, puis mort si cela recommence sans vrai sommeil entre les deux.
+            if (Vigour <= 0f && !ForcedSleep)
+            {
+                ForcedSleep = true;
+                if (ExhaustedOnce)
+                {
+                    if (Lethal) DeathCause = "épuisement : second effondrement sans avoir dormi";
+                    LastEvent = Lethal ? "morte d'épuisement" : "effondrée une seconde fois (mortel en mode Niveaux)";
+                }
+                else LastEvent = "effondrée d'épuisement : sommeil forcé";
+                ExhaustedOnce = true;
+            }
+            if (ForcedSleep && Vigour >= ForcedWake) ForcedSleep = false;
+            if (sleeping && !ForcedSleep && Vigour >= 0.98f && ExhaustedOnce) { ExhaustedOnce = false; LastEvent = "reposée : l'épuisement est oublié"; }
+
+            // Souffle du sprint
+            if (gait == 3) Breath = Mathf.Max(0f, Breath - dt / Mathf.Max(0.1f, SprintDuration));
+            else Breath = Mathf.Min(1f, Breath + dt / Mathf.Max(0.1f, BreathRecovery));
+            if (Breath <= 0f) SprintExhausted = true;
+            else if (SprintExhausted && Breath >= 0.6f) SprintExhausted = false;
+
             // Douleur : au maximum au contact d'un danger, sinon redescend.
             Step(PainVar, dt, () => { if (touchingDanger) PainVar.Value = PainVar.Max; else PainVar.Relax(dt); });
-            // Fatigue : augmente avec l'effort, diminue au repos.
-            float effort = Mathf.Clamp01(Mathf.Abs(speed01));
-            Step(FatigueVar, dt, () =>
-            {
-                if (effort > 0.08f) FatigueVar.Value += FatigueVar.Rate * effort * dt;
-                else FatigueVar.Relax(dt);
-            });
-            // Soif : augmente avec le temps (pas encore d'eau dans l'arène).
+            // Soif : augmente avec le temps (pas encore d'eau dans l'arène, et pas d'organe : sans effet).
             Step(ThirstVar, dt, () => ThirstVar.Value += ThirstVar.Rate * dt);
         }
 
@@ -115,21 +199,20 @@ namespace Creature.Simulation
     }
 
     /// <summary>
-    /// Capteurs : lisent le monde et le corps et écrivent des signaux nommés sur le tableau noir.
-    /// Ils ne décident rien : le traitement appartient aux comportements.
-    /// Angles en radians, relatifs à l'avant de la créature, positifs vers la droite.
+    /// Sens de la créature : lisent le monde et le corps et écrivent des signaux nommés sur le tableau noir,
+    /// seulement pour les organes présents (Vue, Toucher, sensations). Ils ne décident rien.
+    /// Un objet perçu est donné comme une cible (poignée, voir TargetRegistry), jamais comme un angle :
+    /// c'est l'organe Se déplacer qui sait où elle est.
     /// </summary>
     public sealed class Senses
     {
         public float VisionRange = 8f;
         public float VisionHalfAngle = 70f;     // degrés
-        public float ObstacleRange = 2.2f;
-        public float ObstacleSideAngle = 35f;   // degrés
         public float TouchGrace = 0.5f;         // distance à laquelle un petit objet compte comme touché
 
-        // Familiarité des objets : un objet regardé de près (dans l'axe du regard) devient familier.
+        // Familiarité des objets : un objet regardé de près (face à la créature) devient familier.
         public float ExamineRange = 1.3f;       // distance (surface) en dessous de laquelle on examine
-        public float ExamineHalfAngle = 30f;    // degrés autour de la direction du regard
+        public float ExamineHalfAngle = 30f;    // degrés autour de l'avant du corps
         public float ExamineRate = 0.25f;       // familiarité gagnée par seconde d'examen (4 s pour tout connaître)
         public float ObjectForgetRate = 0.004f; // familiarité perdue par seconde (oubli lent)
         public float NoveltyMin = 0.1f;         // en dessous, un objet n'est plus "nouveau"
@@ -149,7 +232,6 @@ namespace Creature.Simulation
 
         static readonly string[] KindKey = { "nourriture", "danger", "neutre", "obstacle", "individu", "plante", "hostile" };
         static readonly int[] VisionKinds = { 0, 1, 2, 4, 5, 6 };
-        static readonly string[] VisionFields = { "vue", "angle", "distance", "proximite" };
 
         readonly System.Collections.Generic.Dictionary<Stimulus, float> familiarity = new System.Collections.Generic.Dictionary<Stimulus, float>();
         float[] places;
@@ -168,97 +250,92 @@ namespace Creature.Simulation
         /// <summary>Familiarité d'un objet (0 = jamais examiné, 1 = bien connu).</summary>
         public float Familiarity(Stimulus s) => s != null && familiarity.TryGetValue(s, out var f) ? f : 0f;
 
-        /// <summary>Tous les signaux que les capteurs écrivent (pour les listes de l'éditeur).</summary>
-        public static System.Collections.Generic.List<string> SignalNames()
-        {
-            var l = new System.Collections.Generic.List<string>();
-            foreach (int k in VisionKinds)
-                foreach (var f in VisionFields) l.Add("vision." + KindKey[k] + "." + f);
-            foreach (var g in new[] { "objet", "nouveau" })
-            {
-                foreach (var f in VisionFields) l.Add("vision." + g + "." + f);
-                l.Add("vision." + g + ".nouveaute");
-            }
-            l.Add("obstacle.gauche"); l.Add("obstacle.centre"); l.Add("obstacle.droite");
-            for (int k = 0; k < KindKey.Length; k++) l.Add("toucher." + KindKey[k]);
-            l.Add("lieu.familiarite"); l.Add("lieu.inexplore.angle"); l.Add("lieu.inexplore.nouveaute");
-            l.Add("interne.faim"); l.Add("interne.douleur"); l.Add("interne.fatigue"); l.Add("interne.soif");
-            l.Add("corps.vitesse"); l.Add("corps.rotation"); l.Add("corps.pied.gauche"); l.Add("corps.pied.droit");
-            // Compte rendu du système moteur (écrit par MotorLayer.Report)
-            l.Add("moteur.progression"); l.Add("moteur.ecart"); l.Add("moteur.gene"); l.Add("moteur.bloque");
-            return l;
-        }
+        /// <summary>Tous les signaux que les organes écrivent (pour les listes de l'éditeur).</summary>
+        public static System.Collections.Generic.List<string> SignalNames() => OrganLibrary.AllSignals();
 
-        public void Sense(SignalBoard board, CreatureBody body, World world, InternalState inner, ILocomotionController loco, float dt)
+        /// <summary>
+        /// Un pas des sens. has : la créature a-t-elle cet organe ? sleeping : endormie (aveugle).
+        /// Les contacts (body.LastTouched) sont toujours relevés : la bouche mange ce qui est touché, même sans le sens du toucher.
+        /// </summary>
+        public void Sense(SignalBoard board, CreatureBody body, World world, InternalState inner, System.Func<string, bool> has,
+                          bool sleeping, TargetRegistry targets, float dt)
         {
             var t = body.transform;
             var eye = t.position + Vector3.up * 0.15f;
             var fwd = Flat(t.forward).normalized;
+            if (places == null || !Mathf.Approximately(gridHalf, world.HalfSize)) InitPlaces(world);
+            targets.BeginStep(t, CellSize, gridHalf, gridN);
+            bool sees = has("vue") && !sleeping;
 
-            // --- Vision : objet visible le plus proche, par catégorie ---
+            // --- Vue : objet visible le plus proche, par type ---
             // "objet" = le plus proche parmi nourriture, danger et neutre (pas les obstacles ni les individus).
             // "nouveau" = l'objet visible le plus nouveau (le plus proche à nouveauté égale).
             var nearest = new Stimulus[KindKey.Length];
             var nearDist = new float[KindKey.Length];
-            var nearAngle = new float[KindKey.Length];
             for (int k = 0; k < nearDist.Length; k++) nearDist[k] = float.MaxValue;
             Stimulus obj = null, nov = null;
-            float objDist = float.MaxValue, objAngle = 0f, novDist = 0f, novAngle = 0f, novScore = float.MinValue;
-            foreach (var s in world.Stimuli)
-            {
-                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle) continue;
-                var to = Flat(s.transform.position - t.position);
-                float dist = Mathf.Max(0f, to.magnitude - s.Radius);
-                if (dist > VisionRange) continue;
-                float angle = Vector3.SignedAngle(fwd, to, Vector3.up);
-                if (Mathf.Abs(angle) > VisionHalfAngle) continue;
-                if (!LineOfSight(eye, s)) continue;
-                int k = (int)s.Kind;
-                if (dist < nearDist[k]) { nearest[k] = s; nearDist[k] = dist; nearAngle[k] = angle; }
-                if (s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
-                if (dist < objDist) { obj = s; objDist = dist; objAngle = angle; }
-                float novelty = 1f - Familiarity(s);
-                if (novelty < NoveltyMin) continue;
-                float score = novelty + 0.3f * (1f - Mathf.Clamp01(dist / VisionRange));
-                if (score > novScore) { nov = s; novScore = score; novDist = dist; novAngle = angle; }
-            }
+            float objDist = float.MaxValue, novDist = 0f, novScore = float.MinValue;
+            if (sees)
+                foreach (var s in world.Stimuli)
+                {
+                    if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle) continue;
+                    var to = Flat(s.transform.position - t.position);
+                    float dist = Mathf.Max(0f, to.magnitude - s.Radius);
+                    if (dist > VisionRange) continue;
+                    float angle = Vector3.SignedAngle(fwd, to, Vector3.up);
+                    if (Mathf.Abs(angle) > VisionHalfAngle) continue;
+                    if (!LineOfSight(eye, s)) continue;
+                    int k = (int)s.Kind;
+                    if (dist < nearDist[k]) { nearest[k] = s; nearDist[k] = dist; }
+                    if (s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
+                    if (dist < objDist) { obj = s; objDist = dist; }
+                    float novelty = 1f - Familiarity(s);
+                    if (novelty < NoveltyMin) continue;
+                    float score = novelty + 0.3f * (1f - Mathf.Clamp01(dist / VisionRange));
+                    if (score > novScore) { nov = s; novScore = score; novDist = dist; }
+                }
             foreach (int k in VisionKinds)
-                SetVision(board, "vision." + KindKey[k] + ".", nearest[k], nearDist[k], nearAngle[k]);
-            SetVision(board, "vision.objet.", obj, objDist, objAngle);
+                SetVision(board, targets, "vision." + KindKey[k] + ".", nearest[k], nearDist[k]);
+            SetVision(board, targets, "vision.objet.", obj, objDist);
             board.Set("vision.objet.nouveaute", obj != null ? 1f - Familiarity(obj) : 0f);
-            SetVision(board, "vision.nouveau.", nov, novDist, novAngle);
+            SetVision(board, targets, "vision.nouveau.", nov, novDist);
             board.Set("vision.nouveau.nouveaute", nov != null ? 1f - Familiarity(nov) : 0f);
 
-            // --- Examen : ce qui est regardé de près devient familier ---
-            float gaze = Vector3.SignedAngle(Vector3.forward, fwd, Vector3.up) + body.LookAngle * Mathf.Rad2Deg;
-            var gazeDir = Quaternion.Euler(0f, gaze, 0f) * Vector3.forward;
+            // --- Examen : ce qui est regardé de près, face à la créature, devient familier ---
             if (ObjectForgetRate > 0f && familiarity.Count > 0)
             {
                 var keys = new System.Collections.Generic.List<Stimulus>(familiarity.Keys);
                 foreach (var key in keys) familiarity[key] = Mathf.Max(0f, familiarity[key] - ObjectForgetRate * dt);
             }
-            foreach (var s in world.Stimuli)
+            if (sees)
+                foreach (var s in world.Stimuli)
+                {
+                    if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
+                    var to = Flat(s.transform.position - t.position);
+                    if (to.magnitude - s.Radius > ExamineRange) continue;
+                    if (Mathf.Abs(Vector3.SignedAngle(fwd, to, Vector3.up)) > ExamineHalfAngle) continue;
+                    if (!LineOfSight(eye, s)) continue;
+                    familiarity[s] = Mathf.Min(1f, Familiarity(s) + ExamineRate * dt);
+                }
+
+            // --- Lieux (brouillard) : appris par la vue ; le lieu inconnu le plus intéressant est une cible ---
+            ForgetPlaces(dt);
+            if (sees)
             {
-                if (s == null || s.Consumed || s.Kind == StimulusKind.Obstacle || s.Kind == StimulusKind.Individual || s.Kind == StimulusKind.Plant || s.Kind == StimulusKind.Hostile) continue;
-                var to = Flat(s.transform.position - t.position);
-                if (to.magnitude - s.Radius > ExamineRange) continue;
-                if (Mathf.Abs(Vector3.SignedAngle(gazeDir, to, Vector3.up)) > ExamineHalfAngle) continue;
-                if (!LineOfSight(eye, s)) continue;
-                familiarity[s] = Mathf.Min(1f, Familiarity(s) + ExamineRate * dt);
+                LearnPlace(t.position, fwd, dt);
+                board.Set("lieu.familiarite", PlaceAt(t.position.x, t.position.z));
+                SenseUnexplored(board, targets, t, fwd);
+            }
+            else
+            {
+                board.Set("lieu.familiarite", 0f);
+                board.Set("lieu.inexplore.cible", 0f);
+                board.Set("lieu.inexplore.nouveaute", 0f);
             }
 
-            // --- Lieux : familiarité de l'endroit et direction du lieu le moins connu ---
-            if (places == null || !Mathf.Approximately(gridHalf, world.HalfSize)) InitPlaces(world);
-            LearnPlace(t.position, fwd, dt);
-            board.Set("lieu.familiarite", PlaceAt(t.position.x, t.position.z));
-            SenseUnexplored(board, t, fwd);
-
-            // --- Obstacles proches (trois "moustaches") ---
-            board.Set("obstacle.gauche", Whisker(t, -ObstacleSideAngle));
-            board.Set("obstacle.centre", Whisker(t, 0f));
-            board.Set("obstacle.droite", Whisker(t, ObstacleSideAngle));
-
-            // --- Toucher ---
+            // --- Contacts (toujours relevés) et sens du toucher ---
+            bool feels = has("toucher");
+            Stimulus touched = null;
             for (int k = 0; k < KindKey.Length; k++)
             {
                 bool touching = body.Touching[k];
@@ -275,31 +352,24 @@ namespace Creature.Simulation
                         }
                     }
                 }
-                board.Set("toucher." + KindKey[k], touching ? 1f : 0f);
+                if (touching && k != (int)StimulusKind.Obstacle && touched == null) touched = body.LastTouched[k];
+                board.Set("toucher." + KindKey[k], feels && touching ? 1f : 0f);
             }
+            board.Set("toucher.cible", feels && touched != null ? targets.Perceive(touched) : 0f);
 
-            // --- États internes ---
-            inner.Update(dt, board.Get("toucher.danger") > 0.5f || board.Get("toucher.hostile") > 0.5f, loco.MaxSpeed > 0f ? loco.ForwardSpeed / loco.MaxSpeed : 0f);
-            board.Set("interne.faim", inner.Hunger);
-            board.Set("interne.douleur", inner.Pain);
-            board.Set("interne.fatigue", inner.Fatigue);
-            board.Set("interne.soif", inner.Thirst);
-
-            // --- Proprioception ---
-            board.Set("corps.vitesse", loco.MaxSpeed > 0f ? loco.ForwardSpeed / loco.MaxSpeed : 0f);
-            board.Set("corps.rotation", loco.YawRate);
-            board.Set("corps.pied.gauche", loco.FootContact(0));
-            board.Set("corps.pied.droit", loco.FootContact(1));
+            // --- Sensations : seulement si la créature a le bloc qui les ressent ---
+            board.Set("interne.faim", has("faim") ? inner.Hunger : 0f);
+            board.Set("interne.douleur", has("douleur") ? inner.Pain : 0f);
+            board.Set("interne.fatigue", has("fatigue") ? inner.Fatigue : 0f);
         }
 
         static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0f, v.z);
 
-        void SetVision(SignalBoard board, string p, Stimulus s, float dist, float angleDeg)
+        void SetVision(SignalBoard board, TargetRegistry targets, string p, Stimulus s, float dist)
         {
             board.Set(p + "vue", s != null ? 1f : 0f);
-            board.Set(p + "angle", s != null ? angleDeg * Mathf.Deg2Rad : 0f);
-            board.Set(p + "distance", s != null ? dist : VisionRange);
             board.Set(p + "proximite", s != null ? 1f - Mathf.Clamp01(dist / VisionRange) : 0f);
+            board.Set(p + "cible", s != null ? targets.Perceive(s) : 0f);
         }
 
         void InitPlaces(World world)
@@ -325,10 +395,14 @@ namespace Creature.Simulation
         /// une case vue dans le cône de vision (ou tout près) devient peu à peu connue ; un obstacle cache ce qui est derrière.
         /// La case où se tient la créature est aussi apprise.
         /// </summary>
-        void LearnPlace(Vector3 pos, Vector3 fwd, float dt)
+        void ForgetPlaces(float dt)
         {
             float keep = Mathf.Clamp01(1f - PlaceForgetRate * dt);
             for (int i = 0; i < places.Length; i++) places[i] *= keep;
+        }
+
+        void LearnPlace(Vector3 pos, Vector3 fwd, float dt)
+        {
             int cx = Mathf.Clamp(Mathf.FloorToInt((pos.x + gridHalf) / CellSize), 0, gridN - 1);
             int cz = Mathf.Clamp(Mathf.FloorToInt((pos.z + gridHalf) / CellSize), 0, gridN - 1);
             int c = cz * gridN + cx;
@@ -360,14 +434,16 @@ namespace Creature.Simulation
         }
 
         /// <summary>
-        /// Direction (parmi 12, fixes dans l'arène) qui mène le plus vite à un endroit jamais vu.
+        /// Lieu inconnu le plus intéressant, donné comme une cible : sur 12 directions fixes dans l'arène,
+        /// le point le moins connu qu'on peut atteindre en ligne droite.
         /// Sur chaque direction, des points tous les 1,5 m jusqu'au premier obstacle ; on garde le moins connu
         /// (un peu pénalisé par la distance). Pas d'itinéraire : un endroit caché derrière un mur ne compte pas.
         /// </summary>
-        void SenseUnexplored(SignalBoard board, Transform t, Vector3 fwd)
+        void SenseUnexplored(SignalBoard board, TargetRegistry targets, Transform t, Vector3 fwd)
         {
             var pos = t.position;
-            float bestScore = float.MaxValue, bestAngle = 0f, bestFam = 1f;
+            float bestScore = float.MaxValue, bestFam = 1f;
+            Vector3 bestPoint = pos;
             int bestDir = -1;
             var origin = new Vector3(pos.x, 0.5f, pos.z);
             // Les directions comparées sont fixes dans l'arène (nord, nord-est...), pas liées au corps :
@@ -388,21 +464,24 @@ namespace Creature.Simulation
                     if (hs != null && hs.Kind == StimulusKind.Obstacle) reach = Mathf.Max(0f, hit.distance - 0.5f);
                 }
                 float dirFam = float.MaxValue, dirScore = float.MaxValue;
+                Vector3 dirPoint = pos;
                 for (float dist = ExploreSampleStep; dist <= reach + 1e-3f; dist += ExploreSampleStep)
                 {
                     var p = pos + dir * dist;
                     if (Mathf.Abs(p.x) > gridHalf - 0.5f || Mathf.Abs(p.z) > gridHalf - 0.5f) break;
                     float fam = PlaceAt(p.x, p.z);
                     float sc = fam + ExploreDistanceCost * dist;
-                    if (sc < dirScore) { dirScore = sc; dirFam = fam; }
+                    if (sc < dirScore) { dirScore = sc; dirFam = fam; dirPoint = p; }
                 }
                 if (dirFam == float.MaxValue) continue;   // rien d'atteignable dans cette direction
                 float score = dirScore + 0.15f * Mathf.Abs(rel) / Mathf.PI;   // à égalité, préférer tout droit
                 if (i == lastExploreDir) score -= ExploreKeepBonus;   // garder la direction choisie, sauf si une autre est nettement mieux
-                if (score < bestScore) { bestScore = score; bestAngle = rel; bestFam = dirFam; bestDir = i; }
+                if (score < bestScore) { bestScore = score; bestFam = dirFam; bestDir = i; bestPoint = dirPoint; }
             }
             lastExploreDir = bestDir;
-            board.Set("lieu.inexplore.angle", bestAngle);
+            int cx = Mathf.Clamp(Mathf.FloorToInt((bestPoint.x + gridHalf) / CellSize), 0, gridN - 1);
+            int cz = Mathf.Clamp(Mathf.FloorToInt((bestPoint.z + gridHalf) / CellSize), 0, gridN - 1);
+            board.Set("lieu.inexplore.cible", bestDir >= 0 ? targets.Place(cz * gridN + cx) : 0f);
             board.Set("lieu.inexplore.nouveaute", 1f - Mathf.Clamp01(bestFam));
         }
 
@@ -415,20 +494,6 @@ namespace Creature.Simulation
             if (Physics.Raycast(eye, d / len, out var hit, len, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return hit.collider.GetComponentInParent<Stimulus>() == s;
             return true;
-        }
-
-        float Whisker(Transform t, float angleDeg)
-        {
-            var origin = new Vector3(t.position.x, 0.5f, t.position.z);
-            var dir = Quaternion.Euler(0f, angleDeg, 0f) * Flat(t.forward).normalized;
-            if (Physics.Raycast(origin, dir, out var hit, ObstacleRange + 0.4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-            {
-                var s = hit.collider.GetComponentInParent<Stimulus>();
-                if (s == null || (s.Kind != StimulusKind.Obstacle && s.Kind != StimulusKind.Neutral && s.Kind != StimulusKind.Plant)) return 0f;
-                float d = Mathf.Max(0f, hit.distance - 0.4f);
-                return 1f - Mathf.Clamp01(d / ObstacleRange);
-            }
-            return 0f;
         }
     }
 }

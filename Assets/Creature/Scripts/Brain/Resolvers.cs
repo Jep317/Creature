@@ -103,7 +103,7 @@ namespace Creature.Brain
             Output = new Proposal
             {
                 Behavior = pick.Behavior, Node = pick.Node, FromResolver = this, Channel = ch.Name, Weight = pick.Weight,
-                Values = (float[])pick.Values.Clone(), Blocked = Blocked
+                Values = (float[])pick.Values.Clone(), Blocked = Blocked, Target = pick.Target
             };
             Output.Origins.Add((pick, 1f));
         }
@@ -122,7 +122,7 @@ namespace Creature.Brain
             Output = new Proposal
             {
                 Behavior = top.Behavior, Node = top.Node, FromResolver = this, Channel = ch.Name,
-                Weight = Math.Min(1f, strength), Values = ch.FromVec(c), Blocked = Blocked
+                Weight = Math.Min(1f, strength), Values = ch.FromVec(c), Blocked = Blocked, Target = top.Target
             };
             foreach (var p in cands) if (p.Contribution > 0.001f) Output.Origins.Add((p, p.Contribution));
         }

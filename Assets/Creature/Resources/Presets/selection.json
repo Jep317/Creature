@@ -1,7 +1,7 @@
 {
   "id": "selection",
   "name": "Sélection d'action",
-  "description": "Sur chaque canal, l'action la plus activée l'emporte. Fuir inhibe Chercher. Les obstacles sont contournés par le système moteur.",
+  "description": "Sur chaque canal, l'action la plus activée l'emporte. Fuir inhibe Chercher. Les obstacles sont contournés par le système moteur. Dormir : quand la fatigue est forte, elle dort (immobile et aveugle).",
   "behaviors": [
     {
       "behavior": "errer",
@@ -24,6 +24,12 @@
     {
       "behavior": "senourrir",
       "instance": "senourrir",
+      "gain": 1.0,
+      "enabled": true
+    },
+    {
+      "behavior": "dormir",
+      "instance": "dormir",
       "gain": 1.0,
       "enabled": true
     }
@@ -52,11 +58,11 @@
       "rule": "max"
     },
     {
-      "channel": "look",
+      "channel": "eat",
       "rule": "max"
     },
     {
-      "channel": "eat",
+      "channel": "sleep",
       "rule": "max"
     }
   ],
@@ -66,7 +72,8 @@
       "name": "Survie",
       "color": "#C98A1B",
       "members": [
-        "fuir"
+        "fuir",
+        "dormir"
       ]
     },
     {

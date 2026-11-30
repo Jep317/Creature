@@ -85,6 +85,7 @@ namespace Creature.Levels
             Health = Level.health.initial;
             sim.Inner.EnergyDrainScale = Mathf.Max(0f, Level.energy.drainScale);
             sim.Inner.SetEnergy(Level.energy.initial);
+            sim.Inner.Lethal = true;   // un second épuisement d'affilée tue (voir InternalState)
             Fog = new FogOfWar(Layout.Grid, Level.fog.nearRadius,
                 Level.fog.coneRange > 0f ? Level.fog.coneRange : sim.Senses.VisionRange,
                 Level.fog.coneHalfAngle > 0f ? Level.fog.coneHalfAngle : sim.Senses.VisionHalfAngle);
@@ -116,17 +117,18 @@ namespace Creature.Levels
             if (Finished) return;
 
             // Dégâts : contact avec un danger (le même toucher que celui qui fait monter la douleur).
-            if (Level.health.enabled && sim.Board.Get("toucher.danger") > 0.5f)
+            if (Level.health.enabled && sim.TouchesDanger)
             {
                 Health = Mathf.Max(0f, Health - Level.dangers.damagePerSecond * dt);
                 if (Health <= 0f) { End(sim, LevelOutcome.Dead, "ses blessures"); return; }
             }
-            if (Level.health.enabled && Level.hostiles != null && Level.hostiles.count > 0 && sim.Board.Get("toucher.hostile") > 0.5f)
+            if (Level.health.enabled && Level.hostiles != null && Level.hostiles.count > 0 && sim.TouchesHostile)
             {
                 Health = Mathf.Max(0f, Health - Level.hostiles.damagePerSecond * dt);
                 if (Health <= 0f) { End(sim, LevelOutcome.Dead, "attrapée par une créature hostile"); return; }
             }
-            if (Level.energy.lethal && sim.Inner.Energy <= 0f) { End(sim, LevelOutcome.Dead, "épuisement : plus d'énergie"); return; }
+            if (Level.energy.lethal && sim.Inner.Energy <= 0f) { End(sim, LevelOutcome.Dead, "faim : plus d'énergie"); return; }
+            if (sim.Inner.DeathCause != null) { End(sim, LevelOutcome.Dead, sim.Inner.DeathCause); return; }
 
             if (Level.rules.revealAllOnMeal && !revealed && sim.Motor.MealsEaten > 0)
             {

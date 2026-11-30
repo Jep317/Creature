@@ -27,6 +27,11 @@ namespace Creature.Simulation
         public readonly InternalState Inner = new InternalState();
         public readonly Senses Senses = new Senses();
         public readonly MotorLayer Motor = new MotorLayer();
+        public readonly TargetRegistry Targets = new TargetRegistry();
+
+        /// <summary>La créature du cerveau courant a-t-elle cet organe ? (sens, action ou sensation)</summary>
+        public bool HasOrgan(string id) => OrganLibrary.Has(BrainData, id);
+        System.Func<string, bool> hasOrgan;
 
         /// <summary>Bac à sable (par défaut) ou niveau : construit le monde et observe la partie, sans piloter la créature.</summary>
         public Creature.Levels.IScenario Scenario { get; private set; } = new Creature.Levels.SandboxScenario();
@@ -139,6 +144,7 @@ namespace Creature.Simulation
             Inner.Reset();
             Senses.Reset();
             Motor.Reset();
+            Targets.Reset();
             Board.Clear();
             SimTime = 0f;
             StepCount = 0;
@@ -146,6 +152,7 @@ namespace Creature.Simulation
             Physics.SyncTransforms();
 
             Brain = new BrainRuntime(BrainData, Library.GetBehavior, Seed, Inner.Variable);
+            Brain.Targets = Targets;
             foreach (var e in Brain.Errors) Debug.LogWarning("[Creature] " + e);
             Scenario.OnRebuilt(this);
             if (cameraRig != null) { cameraRig.Target = Body.transform; cameraRig.MapHalf = World.HalfSize; }
@@ -166,6 +173,23 @@ namespace Creature.Simulation
 
         /// <summary>Recommencer l'expérience avec la composition actuelle.</summary>
         public void ResetExperiment() => Rebuild();
+
+        /// <summary>Contact du corps avec un danger / une créature hostile à ce pas (blessures), avec ou sans le sens du toucher.</summary>
+        public bool TouchesDanger { get; private set; }
+        public bool TouchesHostile { get; private set; }
+
+        /// <summary>Contact avec un objet de ce type (collision, ou tout près pour un petit objet) : le corps le sent, même sans le sens du toucher.</summary>
+        bool TouchingNear(StimulusKind kind)
+        {
+            var p = Body.transform.position;
+            foreach (var s in World.Stimuli)
+            {
+                if (s == null || s.Consumed || s.Kind != kind) continue;
+                var d = s.transform.position - p; d.y = 0f;
+                if (d.magnitude - s.Radius < Senses.TouchGrace) return true;
+            }
+            return false;
+        }
 
         /// <summary>Nouvelle arène : autre graine, puis reset.</summary>
         public void NewSeed()
@@ -193,7 +217,7 @@ namespace Creature.Simulation
                 b = BrainLibrary.Clone(template);
                 b.description = "Créé à partir de « " + template.name + " ». " + (template.description ?? "");
             }
-            else b = new BrainData { version = BrainMigration.CurrentVersion, description = "Cerveau vide : ajoute des comportements depuis la bibliothèque (bouton + du panneau des comportements)." };
+            else b = new BrainData { version = BrainMigration.CurrentVersion, description = "Cerveau vide, corps sans organes : ajoute des organes (Vue, Toucher, Se déplacer, Manger, Dormir), des sensations et des comportements depuis la banque (+ Bloc)." };
             b.id = id;
             b.name = name;
             return b;
@@ -320,14 +344,20 @@ namespace Creature.Simulation
             if (guard >= 16) accumulator = 0f;
         }
 
-        /// <summary>Un pas de simulation complet.</summary>
+        /// <summary>Un pas de simulation complet : corps -> sens -> cerveau -> organes d'action -> physique.</summary>
         public void Step()
         {
-            Senses.Sense(Board, Body, World, Inner, Locomotion, Dt);
-            Motor.Report(Board, Body, Dt);   // compte rendu du déplacement précédent (signaux moteur.*)
+            if (hasOrgan == null) hasOrgan = HasOrgan;
+            TouchesDanger = Body.Touching[(int)StimulusKind.Danger] || TouchingNear(StimulusKind.Danger);
+            TouchesHostile = Body.Touching[(int)StimulusKind.Hostile] || TouchingNear(StimulusKind.Hostile);
+            Inner.Update(Dt, TouchesDanger || TouchesHostile, Motor.Gait, Motor.Sleeping);
+            Body.SetOrgans(HasOrgan("vue"), HasOrgan("toucher"), HasOrgan("manger"));
+            Senses.Sense(Board, Body, World, Inner, hasOrgan, Motor.Sleeping, Targets, Dt);
+            Motor.Report(Board, Body, Inner, Targets, hasOrgan, Dt);   // compte rendu des actions précédentes (deplacer.*, manger.*, dormir.*)
+            Brain.BodyYawRate = Locomotion.YawRate;
             Brain.Step(Board, Dt, SimTime);
             Motor.Settings = BrainData.motor;
-            Motor.Apply(Brain.Commands, Body, Locomotion, Inner, Dt);
+            Motor.Apply(Brain.Commands, Body, Locomotion, Inner, hasOrgan, Dt);
             Body.ClearContacts();
             World.Step(Dt);
             Physics.Simulate(Dt);

@@ -6,20 +6,17 @@ using UnityEngine.UIElements;
 namespace Creature.UI
 {
     /// <summary>
-    /// Blocs « couches » de la vue générale : Perceptions (le monde et le corps en mouvement),
-    /// Sensations internes (signaux interne.* du corps) et Couche motrice.
-    /// Lignes regroupées par famille, libellés lisibles (nom technique en infobulle), jauges en direct.
-    /// L'affichage seulement change : les comportements lisent toujours les mêmes signaux.
+    /// Blocs des organes dans la vue générale : sens (Vue, Toucher) à gauche, actions (Se déplacer, Manger, Dormir) à droite.
+    /// Un bloc de sens montre les signaux lus par les comportements ; un bloc d'action reçoit les commandes, canal par canal,
+    /// et publie ses retours (en route, arrivée...). Les sensations (Faim, Fatigue, Douleur) sont des blocs d'état liés au corps.
+    /// Libellés lisibles (nom technique en infobulle), jauges en direct.
     /// </summary>
     public sealed partial class GraphView
     {
-        /// <summary>Bloc d'affichage des signaux interne.* (ses sorties sont des perceptions pour le moteur).</summary>
-        const string InternalId = "@interne";
         const float SectionH = 16f;   // ligne de titre de famille
         const float MotorRowH = 40f;  // une ligne par canal moteur
 
-        static bool IsLayer(string id) => id == BrainRuntime.PerceptionId || id == BrainRuntime.MotorId || id == InternalId;
-        static bool IsSignalBlock(string id) => id == BrainRuntime.PerceptionId || id == InternalId;
+        static bool IsLayer(string id) => id == BrainRuntime.PerceptionId || id == BrainRuntime.MotorId || OrganLibrary.OfBlock(id) != null;
 
         /// <summary>Famille (ordre, titre) et libellé lisible d'un signal.</summary>
         static (int order, string group, string label) SignalInfo(string s)
@@ -47,13 +44,20 @@ namespace Creature.UI
             }
             switch (p[0])
             {
-                case "obstacle": return (10, "Obstacles", last == "gauche" ? "à gauche" : last == "droite" ? "à droite" : last == "centre" ? "devant" : last);
-                case "toucher": return (11, "Toucher", last == "neutre" ? "objet neutre" : last);
+                case "toucher": return (11, "Toucher", last == "neutre" ? "objet neutre" : last == "cible" ? "cible touchée" : last);
                 case "lieu":
-                    if (s == "lieu.familiarite") return (12, "Lieux", "familiarité ici");
-                    if (s == "lieu.inexplore.angle") return (12, "Lieux", "vers l'inexploré");
-                    if (s == "lieu.inexplore.nouveaute") return (12, "Lieux", "nouveauté là-bas");
-                    return (12, "Lieux", last);
+                    if (s == "lieu.familiarite") return (12, "Lieux (brouillard)", "familiarité ici");
+                    if (s == "lieu.inexplore.cible") return (12, "Lieux (brouillard)", "lieu inconnu");
+                    if (s == "lieu.inexplore.nouveaute") return (12, "Lieux (brouillard)", "nouveauté là-bas");
+                    return (12, "Lieux (brouillard)", last);
+                case "deplacer":
+                    if (last == "en_route") return (40, "Retours", "en route");
+                    if (last == "arrive") return (40, "Retours", "arrivée");
+                    if (last == "bloque") return (40, "Retours", "bloquée");
+                    if (last == "sprint_epuise") return (40, "Retours", "sprint épuisé");
+                    return (40, "Retours", last);
+                case "manger": return (40, "Retours", last == "a_mange" ? "a mangé" : last == "rien" ? "rien à manger" : last);
+                case "dormir": return (40, "Retours", last == "endormi" ? "endormie" : last);
                 case "corps":
                     if (s == "corps.pied.gauche") return (13, "Corps (proprioception)", "pied gauche au sol");
                     if (s == "corps.pied.droit") return (13, "Corps (proprioception)", "pied droit au sol");
@@ -73,12 +77,14 @@ namespace Creature.UI
                 case "distance": return "distance";
                 case "proximite": return "proximité";
                 case "nouveaute": return "nouveauté";
+                case "cible": return "cible";
             }
             return f;
         }
 
         /// <summary>Signal binaire (0 ou 1) : affiché par une pastille plutôt qu'une jauge.</summary>
-        static bool IsBinary(string s) => s.StartsWith("toucher.") || s.EndsWith(".vue") || s.StartsWith("corps.pied.");
+        static bool IsBinary(string s) => (s.StartsWith("toucher.") && s != "toucher.cible") || s.EndsWith(".vue") || s.StartsWith("manger.") || s.StartsWith("dormir.")
+                                          || s == "deplacer.en_route" || s == "deplacer.arrive" || s == "deplacer.sprint_epuise";
 
         /// <summary>Range les signaux en familles, avec une ligne de titre par famille.</summary>
         void FillSignalRows(OvBlock ob, BrainRuntime brain, List<string> signals)
@@ -95,7 +101,7 @@ namespace Creature.UI
             foreach (var s in signals)
             {
                 var info = SignalInfo(s);
-                if (info.group != group && ob.Id != InternalId)
+                if (info.group != group)
                 {
                     group = info.group;
                     ob.Rows.Add(new OvRow { Key = "@section:" + group, Label = group, IsSection = true, H = SectionH });
@@ -111,7 +117,12 @@ namespace Creature.UI
             r.Text = AbsText(box, r.Label, 14f, cy - 7f, BW - 104f, 14f, 10, false, HudView.TextColor);
             r.Text.tooltip = r.Key;
             r.Value = AbsText(box, "", BW - 52f, cy - 7f, 40f, 14f, 9, false, HudView.DimText, TextAnchor.MiddleRight);
-            if (r.Type != "dir")
+            if (r.Type == "cible")
+            {
+                r.Value.style.left = BW - 104f; r.Value.style.width = 92f;
+                r.Text.style.width = BW - 120f;
+            }
+            else if (r.Type != "dir")
             {
                 if (IsBinary(r.Key))
                 {
@@ -138,7 +149,11 @@ namespace Creature.UI
         {
             float x = sim.Board.Get(r.Key);
             bool on = Mathf.Abs(x) > 0.02f;
-            if (r.Type == "dir")
+            if (r.Type == "cible")
+            {
+                r.Value.text = Mathf.Abs(x) < 0.5f ? "aucune" : "◎ " + sim.Targets.Describe(x);
+            }
+            else if (r.Type == "dir")
             {
                 r.Value.text = Deg(x);
                 r.Glyph.style.rotate = new Rotate(new Angle(x * Mathf.Rad2Deg, AngleUnit.Degree));
@@ -151,9 +166,9 @@ namespace Creature.UI
             }
             else
             {
-                r.Value.text = r.Key.StartsWith("interne.") ? Mathf.RoundToInt(x * 100f) + "/100" : F(x);
+                r.Value.text = F(x);
                 r.Gauge.style.width = 36f * Mathf.Clamp01(Mathf.Abs(x));
-                r.Gauge.style.backgroundColor = r.Key.StartsWith("interne.") ? CSensation : new Color(0.62f, 0.68f, 0.78f);
+                r.Gauge.style.backgroundColor = new Color(0.62f, 0.68f, 0.78f);
             }
             r.Value.style.color = on ? HudView.TextColor : HudView.DimText;
             r.Text.style.color = on ? HudView.TextColor : HudView.DimText;
@@ -198,17 +213,24 @@ namespace Creature.UI
             r.Text.text = n == 0 ? "" : n == 1 ? "1 source" : n + " sources";
             string glyph = "", text = "aucune commande";
             float rot = 0f;
+            var organ = OrganLibrary.OfChannel(r.Key);
             if (on)
                 switch (r.Key)
                 {
                     case "move":
-                        if (cmd.Values[1] < 0.01f) { glyph = "■"; text = "arrêt"; }
-                        else { glyph = "↑"; rot = cmd.Values[0] * Mathf.Rad2Deg; text = Deg(cmd.Values[0]) + "  ·  vitesse " + F(cmd.Values[1]); }
+                        if (sim.Motor.Sleeping) { glyph = "z"; text = "dort : immobile"; }
+                        else if (cmd.Values[1] < 0.01f) { glyph = "■"; text = cmd.Target != 0f ? "arrêt près de " + sim.Targets.Describe(cmd.Target) : "arrêt"; }
+                        else
+                        {
+                            glyph = "↑"; rot = cmd.Values[0] * Mathf.Rad2Deg;
+                            text = Gaits.Label(Gaits.Of(cmd.Values[1])) + (cmd.Target != 0f ? " → " + sim.Targets.Describe(cmd.Target) : " " + Deg(cmd.Values[0]));
+                        }
                         break;
-                    case "look": glyph = "◉"; text = "regarde à " + Deg(cmd.Values[0]); break;
-                    case "turn": glyph = cmd.Values[0] >= 0f ? "↻" : "↺"; text = F(Mathf.Abs(cmd.Values[0])) + " rad/s " + (cmd.Values[0] >= 0f ? "à droite" : "à gauche"); break;
+                    case "turn": glyph = cmd.Values[0] >= 0f ? "↻" : "↺"; text = "se tourne " + (cmd.Values[0] >= 0f ? "à droite" : "à gauche") + (cmd.Target != 0f ? " vers " + sim.Targets.Describe(cmd.Target) : ""); break;
                     case "eat": glyph = "●"; text = cmd.Strength >= 0.5f ? "mange" : "trop faible (" + F(cmd.Strength) + ")"; break;
+                    case "sleep": glyph = "z"; text = cmd.Strength >= 0.5f ? "dort" : "trop faible (" + F(cmd.Strength) + ")"; break;
                 }
+            else if (r.Key == "sleep" && sim.Motor.Sleeping) { glyph = "z"; text = "sommeil forcé (épuisée)"; on = true; }
             r.Glyph.text = glyph;
             r.Glyph.style.rotate = new Rotate(new Angle(rot, AngleUnit.Degree));
             r.Glyph.style.color = on ? COk : HudView.DimText;

@@ -26,7 +26,7 @@ namespace Creature.EditorTools
             var refs = new List<BehaviorRef>();
             foreach (var b in behaviors) { map[b.id] = b; refs.Add(new BehaviorRef { behavior = b.id, instance = b.id }); }
             lib = id => map.TryGetValue(id ?? "", out var x) ? x : null;
-            return new BrainData { id = "test", version = BrainMigration.CurrentVersion, behaviors = refs.ToArray(), links = links,
+            return new BrainData { id = "test", version = BrainMigration.CurrentVersion, organs = OrganLibrary.AllPhysicalIds(), behaviors = refs.ToArray(), links = links,
                                    channels = new[] { new ChannelRule { channel = "move", rule = "direct" } } };
         }
 

@@ -361,14 +361,17 @@ namespace Creature.UI
 
         static string BlockText(BlockState s) => s == BlockState.Suppressed ? "supprimée" : s == BlockState.Inhibited ? "inhibée" : "";
 
-        static string CommandText(string channel, ChannelCommand c)
+        string CommandText(string channel, ChannelCommand c)
         {
             switch (channel)
             {
-                case "move": return "cap " + Mathf.RoundToInt(c.Values[0] * Mathf.Rad2Deg) + "°, vitesse " + F(c.Values[1]);
-                case "look": return "regard " + Mathf.RoundToInt(c.Values[0] * Mathf.Rad2Deg) + "°";
-                case "turn": return "rotation " + F(c.Values[0]) + " rad/s";
+                case "move":
+                    return (c.Values[1] < 0.01f ? "s'arrêter" : Gaits.Label(Gaits.Of(c.Values[1])) + ", cap " + Mathf.RoundToInt(c.Values[0] * Mathf.Rad2Deg) + "°") +
+                           (c.Target != 0f ? ", vers " + TargetName(c.Target) : "");
+                case "look": return "regard " + Mathf.RoundToInt(c.Values[0] * Mathf.Rad2Deg) + "° (sans effet)";
+                case "turn": return "orientation " + F(c.Values[0]) + " rad/s" + (c.Target != 0f ? ", vers " + TargetName(c.Target) : "");
                 case "eat": return c.Strength >= 0.5f ? "manger (" + F(c.Strength) + ")" : "trop faible (" + F(c.Strength) + ")";
+                case "sleep": return c.Strength >= 0.5f ? "dormir (" + F(c.Strength) + ")" : "trop faible (" + F(c.Strength) + ")";
             }
             return "";
         }

@@ -3,29 +3,29 @@
   "name": "Fuir le danger",
   "icon": "x",
   "color": "#D0021B",
-  "description": "S'éloigne d'un objet dangereux vu de près, ou après une douleur.",
+  "description": "S'éloigne en sprintant d'un objet dangereux vu de près, ou fait demi-tour après une douleur. Publie la direction de fuite (vers l'opposé du danger) pour d'autres comportements.",
   "nodes": [
     {
       "id": "proximite",
       "type": "sense",
-      "signal": "vision.danger.proximite",
       "label": "Proximité danger",
+      "signal": "vision.danger.proximite",
       "x": 0,
       "y": 0
     },
     {
       "id": "douleur",
       "type": "sense",
-      "signal": "interne.douleur",
       "label": "Douleur",
+      "signal": "interne.douleur",
       "x": 0,
       "y": 110
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "signal": "vision.danger.angle",
-      "label": "Direction danger",
+      "label": "Danger",
+      "signal": "vision.danger.cible",
       "x": 0,
       "y": 220
     },
@@ -54,22 +54,29 @@
       "y": 50
     },
     {
-      "id": "oppose",
-      "type": "opposite",
-      "label": "Direction opposée",
+      "id": "direction",
+      "type": "target_dir",
+      "label": "Direction du danger",
       "x": 220,
       "y": 220
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
+      "id": "oppose",
+      "type": "opposite",
+      "label": "Direction opposée",
+      "x": 440,
+      "y": 220
+    },
+    {
+      "id": "fuir",
+      "type": "flee",
+      "label": "S'éloigner de",
       "x": 660,
       "y": 100,
       "parameters": [
         {
-          "key": "speed",
-          "value": 1.0
+          "key": "allure",
+          "value": 2.0
         }
       ]
     },
@@ -79,7 +86,7 @@
       "label": "Direction de fuite",
       "portType": "dir",
       "x": 660,
-      "y": 220
+      "y": 240
     }
   ],
   "wires": [
@@ -100,17 +107,22 @@
     },
     {
       "from": "alerte",
-      "to": "move",
+      "to": "fuir",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "oppose",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "fuir",
+      "toPort": "cible"
     },
     {
-      "from": "oppose",
-      "to": "move",
+      "from": "cible",
+      "to": "direction",
+      "toPort": "cible"
+    },
+    {
+      "from": "direction",
+      "to": "oppose",
       "toPort": "angle"
     },
     {
@@ -133,11 +145,11 @@
       "max": 1
     },
     {
-      "label": "Vitesse de fuite",
-      "node": "move",
-      "key": "speed",
+      "label": "Allure (0 marcher, 1 courir, 2 sprinter)",
+      "node": "fuir",
+      "key": "allure",
       "min": 0,
-      "max": 1
+      "max": 2
     }
   ]
 }

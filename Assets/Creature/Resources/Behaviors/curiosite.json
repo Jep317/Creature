@@ -3,7 +3,7 @@
   "name": "Curiosité",
   "icon": "!?",
   "color": "#E8743B",
-  "description": "Attirée par la nouveauté : la créature regarde l'objet visible le plus nouveau et va vers lui. Arrivée tout près, elle cesse d'avancer (Examiner peut prendre le relais) mais continue de le regarder, ce qui le rend familier. Publie une sortie Direction intéressante et une sortie Curiosité (intensité de l'intérêt) utilisables par d'autres comportements.",
+  "description": "Attirée par la nouveauté : la créature se tourne vers l'objet visible le plus nouveau et va vers lui. Arrivée tout près, elle cesse d'avancer (Examiner peut prendre le relais) mais reste tournée vers lui, ce qui le rend familier. Publie une sortie Objet intéressant (une cible) et une sortie Curiosité (intensité de l'intérêt) utilisables par d'autres comportements.",
   "nodes": [
     {
       "id": "vue",
@@ -22,18 +22,18 @@
       "y": 110
     },
     {
-      "id": "distance",
+      "id": "proximite",
       "type": "sense",
-      "label": "Distance objet nouveau",
-      "signal": "vision.nouveau.distance",
+      "label": "Proximité objet nouveau",
+      "signal": "vision.nouveau.proximite",
       "x": 0,
       "y": 220
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "label": "Direction objet nouveau",
-      "signal": "vision.nouveau.angle",
+      "label": "Objet nouveau",
+      "signal": "vision.nouveau.cible",
       "x": 0,
       "y": 330
     },
@@ -66,11 +66,15 @@
       "parameters": [
         {
           "key": "threshold",
-          "value": 1.8
+          "value": 0.78
         },
         {
           "key": "hysteresis",
-          "value": 0.3
+          "value": 0.04
+        },
+        {
+          "key": "below",
+          "value": 1.0
         }
       ]
     },
@@ -82,30 +86,30 @@
       "y": 100
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
+      "id": "aller",
+      "type": "goto",
+      "label": "Aller vers",
       "x": 880,
       "y": 60,
       "parameters": [
         {
-          "key": "speed",
-          "value": 0.5
+          "key": "allure",
+          "value": 0.0
         }
       ]
     },
     {
-      "id": "look",
-      "type": "look",
-      "label": "Regarder vers",
+      "id": "orienter",
+      "type": "orient",
+      "label": "S'orienter vers",
       "x": 880,
       "y": 220
     },
     {
-      "id": "out_direction",
+      "id": "out_objet",
       "type": "port_out",
-      "label": "Direction intéressante",
-      "portType": "dir",
+      "label": "Objet intéressant",
+      "portType": "cible",
       "x": 1100,
       "y": 60
     },
@@ -135,7 +139,7 @@
       "toPort": "a"
     },
     {
-      "from": "distance",
+      "from": "proximite",
       "to": "loin",
       "toPort": "in"
     },
@@ -151,32 +155,32 @@
     },
     {
       "from": "approche",
-      "to": "move",
+      "to": "aller",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "move",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "aller",
+      "toPort": "cible"
     },
     {
       "from": "force",
-      "to": "look",
+      "to": "orienter",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "look",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "orienter",
+      "toPort": "cible"
     },
     {
-      "from": "angle",
-      "to": "out_direction",
+      "from": "cible",
+      "to": "out_objet",
       "toPort": "valeur"
     },
     {
       "from": "approche",
-      "to": "out_direction",
+      "to": "out_objet",
       "toPort": "intensite"
     },
     {
@@ -199,18 +203,11 @@
       "max": 1
     },
     {
-      "label": "Vitesse",
-      "node": "move",
-      "key": "speed",
-      "min": 0,
-      "max": 1
-    },
-    {
-      "label": "Distance où elle s'arrête",
+      "label": "Proximité où elle s'arrête",
       "node": "loin",
       "key": "threshold",
-      "min": 0.5,
-      "max": 4
+      "min": 0.3,
+      "max": 1
     }
   ]
 }

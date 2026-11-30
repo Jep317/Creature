@@ -1,4 +1,4 @@
-// Mise à niveau des compositions écrites avant la vue générale du cerveau (version 2).
+// Mise à niveau des anciennes compositions (versions 1 à 3 -> 4).
 // Elle ne change pas le fonctionnement : elle rend explicite ce qui était implicite.
 using System;
 using System.Collections.Generic;
@@ -7,7 +7,7 @@ namespace Creature.Brain
 {
     public static class BrainMigration
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 4;
 
         /// <summary>
         /// Version 1 -> 2 :
@@ -19,7 +19,15 @@ namespace Creature.Brain
         public static bool Upgrade(BrainData brain, Func<string, BehaviorData> library)
         {
             if (brain == null || brain.version >= CurrentVersion) return false;
-            if (brain.version >= 2) { UpgradeMotor(brain, library); return true; }
+            if (brain.version < 2) UpgradeLinks(brain, library);
+            if (brain.version < 3) UpgradeMotor(brain, library);
+            if (brain.version < 4) UpgradeOrgans(brain, library);
+            brain.version = CurrentVersion;
+            return true;
+        }
+
+        static void UpgradeLinks(BrainData brain, Func<string, BehaviorData> library)
+        {
             var byInstance = new Dictionary<string, BehaviorData>();
             if (brain.behaviors != null)
                 foreach (var r in brain.behaviors)
@@ -40,8 +48,41 @@ namespace Creature.Brain
                 }
 
             foreach (var kv in byInstance) AddMotorLinks(brain, kv.Key, kv.Value);
-            UpgradeMotor(brain, library);
-            return true;
+        }
+
+        /// <summary>
+        /// Version 3 -> 4 : organes. Un ancien cerveau garde toutes ses capacités (tous les organes), et reçoit les blocs
+        /// des sensations que ses comportements lisent (faim, fatigue, douleur) : il fonctionne comme avant.
+        /// Le regard n'existe plus : les câbles vers ce canal et ses sélecteurs / combinateurs sont retirés.
+        /// </summary>
+        static void UpgradeOrgans(BrainData brain, Func<string, BehaviorData> library)
+        {
+            brain.organs = OrganLibrary.AllPhysicalIds();
+            var read = new HashSet<string>();
+            if (brain.behaviors != null)
+                foreach (var r in brain.behaviors)
+                {
+                    var b = r != null ? library?.Invoke(r.behavior) : null;
+                    if (b?.nodes == null) continue;
+                    foreach (var n in b.nodes) if (n != null && n.type == "sense" && n.signal != null) read.Add(n.signal);
+                }
+            if (brain.links != null)
+                foreach (var l in brain.links) if (l != null && l.source == BrainRuntime.PerceptionId && l.sourceNode != null) read.Add(l.sourceNode);
+            foreach (var o in OrganLibrary.All)
+            {
+                if (!o.IsSensation || OrganLibrary.Has(brain, o.Id)) continue;
+                foreach (var sig in o.Signals) if (read.Contains(sig)) { OrganLibrary.Add(brain, o.Id); break; }
+            }
+            var lookResolvers = new HashSet<string>();
+            if (brain.resolvers != null)
+            {
+                foreach (var r in brain.resolvers) if (r != null && r.channel == "look") lookResolvers.Add(r.id);
+                brain.resolvers = Array.FindAll(brain.resolvers, r => r != null && r.channel != "look");
+            }
+            if (brain.links != null)
+                brain.links = Array.FindAll(brain.links, l => l != null && !(l.target == BrainRuntime.MotorId && l.targetPort == "look")
+                                                             && !lookResolvers.Contains(l.source ?? "") && !lookResolvers.Contains(l.target ?? ""));
+            if (brain.channels != null) brain.channels = Array.FindAll(brain.channels, c => c != null && c.channel != "look");
         }
 
         /// <summary>
@@ -64,7 +105,6 @@ namespace Creature.Brain
                 }
             if (brain.motor == null) brain.motor = new MotorSettings();
             brain.motor.localAvoidance = !hasAvoid;
-            brain.version = CurrentVersion;
         }
 
         /// <summary>Ajoute un câble vers la couche motrice pour chaque action du comportement qui n'en a pas.</summary>

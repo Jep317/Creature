@@ -3,7 +3,7 @@
   "name": "Examiner",
   "icon": "i",
   "color": "#A0522D",
-  "description": "Devant un objet nouveau tout proche, la créature s'en approche lentement, s'arrête devant et le fixe jusqu'à ce qu'il lui devienne familier (environ 4 s de regard de près). Ensuite l'objet n'est plus nouveau et le comportement s'éteint.",
+  "description": "Devant un objet nouveau tout proche, la créature s'en approche lentement, s'arrête devant et reste tournée vers lui jusqu'à ce qu'il lui devienne familier (environ 4 s de près). Ensuite l'objet n'est plus nouveau et le comportement s'éteint.",
   "nodes": [
     {
       "id": "vue",
@@ -22,18 +22,18 @@
       "y": 110
     },
     {
-      "id": "distance",
+      "id": "proximite",
       "type": "sense",
-      "label": "Distance objet nouveau",
-      "signal": "vision.nouveau.distance",
+      "label": "Proximité objet nouveau",
+      "signal": "vision.nouveau.proximite",
       "x": 0,
       "y": 220
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "label": "Direction objet nouveau",
-      "signal": "vision.nouveau.angle",
+      "label": "Objet nouveau",
+      "signal": "vision.nouveau.cible",
       "x": 0,
       "y": 330
     },
@@ -46,15 +46,11 @@
       "parameters": [
         {
           "key": "threshold",
-          "value": 2.0
+          "value": 0.75
         },
         {
           "key": "hysteresis",
-          "value": 0.4
-        },
-        {
-          "key": "below",
-          "value": 1.0
+          "value": 0.05
         }
       ]
     },
@@ -73,41 +69,26 @@
       "y": 60
     },
     {
-      "id": "vitesse",
-      "type": "map",
-      "label": "Approche lente",
-      "x": 440,
-      "y": 330,
+      "id": "aller",
+      "type": "goto",
+      "label": "Aller vers",
+      "x": 880,
+      "y": 60,
       "parameters": [
         {
-          "key": "inMin",
-          "value": 0.5
-        },
-        {
-          "key": "inMax",
-          "value": 2.0
-        },
-        {
-          "key": "outMin",
+          "key": "allure",
           "value": 0.0
         },
         {
-          "key": "outMax",
-          "value": 0.3
+          "key": "arret",
+          "value": 0.6
         }
       ]
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
-      "x": 880,
-      "y": 60
-    },
-    {
-      "id": "look",
-      "type": "look",
-      "label": "Regarder vers",
+      "id": "orienter",
+      "type": "orient",
+      "label": "S'orienter vers",
       "x": 880,
       "y": 220
     }
@@ -119,7 +100,7 @@
       "toPort": "a"
     },
     {
-      "from": "distance",
+      "from": "proximite",
       "to": "proche",
       "toPort": "in"
     },
@@ -139,57 +120,40 @@
       "toPort": "b"
     },
     {
-      "from": "distance",
-      "to": "vitesse",
-      "toPort": "in"
-    },
-    {
       "from": "envie",
-      "to": "move",
+      "to": "aller",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "move",
-      "toPort": "angle"
-    },
-    {
-      "from": "vitesse",
-      "to": "move",
-      "toPort": "speed"
+      "from": "cible",
+      "to": "aller",
+      "toPort": "cible"
     },
     {
       "from": "envie",
-      "to": "look",
+      "to": "orienter",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "look",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "orienter",
+      "toPort": "cible"
     }
   ],
   "exposed": [
     {
-      "label": "Distance d'examen",
+      "label": "Proximité où il commence",
       "node": "proche",
       "key": "threshold",
-      "min": 0.5,
-      "max": 4
+      "min": 0.3,
+      "max": 1
     },
     {
-      "label": "Distance d'arrêt",
-      "node": "vitesse",
-      "key": "inMin",
+      "label": "Distance d'arrêt (m)",
+      "node": "aller",
+      "key": "arret",
       "min": 0,
       "max": 1.5
-    },
-    {
-      "label": "Vitesse d'approche",
-      "node": "vitesse",
-      "key": "outMax",
-      "min": 0,
-      "max": 1
     }
   ]
 }

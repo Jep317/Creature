@@ -6,18 +6,10 @@
   "description": "Se promène sans but : garde un cap droit quelques secondes, puis tourne d'un angle au hasard, comme un promeneur. Il n'a aucune mémoire des lieux (c'est la différence avec Explorer). Faible activation permanente : il s'exprime quand rien d'autre ne se passe. Son entrée Direction peut recevoir ou se voir imposer (suppression) une direction venue d'un autre comportement.",
   "nodes": [
     {
-      "id": "rotation",
-      "type": "sense",
-      "signal": "corps.rotation",
-      "label": "Rotation du corps",
-      "x": 0,
-      "y": 40
-    },
-    {
       "id": "cap",
       "type": "wander",
       "label": "Cap de promenade",
-      "x": 220,
+      "x": 0,
       "y": 40,
       "parameters": [
         {
@@ -43,14 +35,14 @@
       "type": "port_in",
       "label": "Direction",
       "portType": "dir",
-      "x": 440,
+      "x": 220,
       "y": 40
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
-      "x": 660,
+      "id": "avancer",
+      "type": "forward",
+      "label": "Avancer",
+      "x": 440,
       "y": 40,
       "parameters": [
         {
@@ -58,18 +50,13 @@
           "value": 0.25
         },
         {
-          "key": "speed",
-          "value": 0.5
+          "key": "allure",
+          "value": 0.0
         }
       ]
     }
   ],
   "wires": [
-    {
-      "from": "rotation",
-      "to": "cap",
-      "toPort": "rotation"
-    },
     {
       "from": "cap",
       "to": "in_direction",
@@ -77,24 +64,24 @@
     },
     {
       "from": "in_direction",
-      "to": "move",
-      "toPort": "angle"
+      "to": "avancer",
+      "toPort": "cap"
     }
   ],
   "exposed": [
     {
       "label": "Activation",
-      "node": "move",
+      "node": "avancer",
       "key": "activation",
       "min": 0,
       "max": 1
     },
     {
-      "label": "Vitesse",
-      "node": "move",
-      "key": "speed",
+      "label": "Allure (0 marcher, 1 courir, 2 sprinter)",
+      "node": "avancer",
+      "key": "allure",
       "min": 0,
-      "max": 1
+      "max": 2
     },
     {
       "label": "Ligne droite min. (s)",

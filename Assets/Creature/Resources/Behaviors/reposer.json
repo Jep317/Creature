@@ -3,7 +3,7 @@
   "name": "Se reposer",
   "icon": "z",
   "color": "#4A6FA5",
-  "description": "Quand la fatigue (qui monte en marchant) dépasse un seuil, la créature s'arrête et reste immobile jusqu'à être reposée. Comme Se nourrir, son action S'arrêter ne l'emporte sur les déplacements des autres que si le câblage le décide (par exemple en inhibant leurs actions Se déplacer).",
+  "description": "Quand la fatigue dépasse un seuil, la créature s'arrête et reste immobile, éveillée : la vigueur remonte lentement. Pour récupérer vite, il faut dormir (comportement Dormir). Comme Se nourrir, son action S'arrêter ne l'emporte sur les déplacements des autres que si le câblage le décide.",
   "nodes": [
     {
       "id": "fatigue",
@@ -22,26 +22,20 @@
       "parameters": [
         {
           "key": "threshold",
-          "value": 0.7
+          "value": 0.6
         },
         {
           "key": "hysteresis",
-          "value": 0.55
+          "value": 0.3
         }
       ]
     },
     {
       "id": "stop",
-      "type": "move",
+      "type": "stop",
       "label": "S'arrêter",
       "x": 440,
-      "y": 0,
-      "parameters": [
-        {
-          "key": "speed",
-          "value": 0.0
-        }
-      ]
+      "y": 0
     },
     {
       "id": "out_repos",

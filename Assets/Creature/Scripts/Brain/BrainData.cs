@@ -187,7 +187,7 @@ namespace Creature.Brain
         public string id;
         public string name;
         public string description;
-        public int version;          // 2 = câbles explicites vers la couche motrice (voir BrainMigration)
+        public int version;          // voir BrainMigration (4 = organes)
         public BehaviorRef[] behaviors = new BehaviorRef[0];
         public LinkData[] links = new LinkData[0];
         public ChannelRule[] channels = new ChannelRule[0];
@@ -196,6 +196,11 @@ namespace Creature.Brain
         public StateData[] states = new StateData[0];
         public ResolverData[] resolvers = new ResolverData[0];
         public MotorSettings motor = new MotorSettings();
+        /// <summary>
+        /// Organes de la créature (sens et actions) : "vue", "toucher", "deplacer", "manger", "dormir".
+        /// Absent = la capacité n'existe pas. Les sensations (faim, fatigue, douleur) sont des blocs d'état liés au corps (states).
+        /// </summary>
+        public string[] organs = new string[0];
     }
 
     /// <summary>

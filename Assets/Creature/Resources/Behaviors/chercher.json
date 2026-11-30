@@ -3,29 +3,29 @@
   "name": "Chercher la nourriture",
   "icon": "?",
   "color": "#7ED321",
-  "description": "Quand la créature a faim et voit de la nourriture, elle la regarde et se dirige vers elle. Combine deux actions : regarder et se déplacer.",
+  "description": "Quand la créature a faim et voit de la nourriture, elle court vers elle.",
   "nodes": [
     {
       "id": "vue",
       "type": "sense",
-      "signal": "vision.nourriture.vue",
       "label": "Nourriture vue",
+      "signal": "vision.nourriture.vue",
       "x": 0,
       "y": 0
     },
     {
       "id": "faim",
       "type": "sense",
-      "signal": "interne.faim",
       "label": "Faim",
+      "signal": "interne.faim",
       "x": 0,
       "y": 110
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "signal": "vision.nourriture.angle",
-      "label": "Direction nourriture",
+      "label": "Nourriture",
+      "signal": "vision.nourriture.cible",
       "x": 0,
       "y": 220
     },
@@ -37,32 +37,25 @@
       "y": 50
     },
     {
-      "id": "move",
-      "type": "move",
-      "label": "Se déplacer",
+      "id": "aller",
+      "type": "goto",
+      "label": "Aller vers",
       "x": 440,
       "y": 50,
       "parameters": [
         {
-          "key": "speed",
-          "value": 0.8
+          "key": "allure",
+          "value": 1.0
         }
       ]
     },
     {
-      "id": "look",
-      "type": "look",
-      "label": "Regarder vers",
+      "id": "out_nourriture",
+      "type": "port_out",
+      "label": "Nourriture",
+      "portType": "cible",
       "x": 440,
       "y": 200
-    },
-    {
-      "id": "out_direction",
-      "type": "port_out",
-      "label": "Direction nourriture",
-      "portType": "dir",
-      "x": 660,
-      "y": 120
     }
   ],
   "wires": [
@@ -78,42 +71,32 @@
     },
     {
       "from": "envie",
-      "to": "move",
+      "to": "aller",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "move",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "aller",
+      "toPort": "cible"
     },
     {
-      "from": "envie",
-      "to": "look",
-      "toPort": "activation"
-    },
-    {
-      "from": "angle",
-      "to": "look",
-      "toPort": "angle"
-    },
-    {
-      "from": "angle",
-      "to": "out_direction",
+      "from": "cible",
+      "to": "out_nourriture",
       "toPort": "valeur"
     },
     {
       "from": "envie",
-      "to": "out_direction",
+      "to": "out_nourriture",
       "toPort": "intensite"
     }
   ],
   "exposed": [
     {
-      "label": "Vitesse d'approche",
-      "node": "move",
-      "key": "speed",
+      "label": "Allure (0 marcher, 1 courir, 2 sprinter)",
+      "node": "aller",
+      "key": "allure",
       "min": 0,
-      "max": 1
+      "max": 2
     }
   ]
 }

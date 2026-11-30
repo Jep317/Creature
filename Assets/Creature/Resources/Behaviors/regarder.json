@@ -1,9 +1,9 @@
 {
   "id": "regarder",
-  "name": "Regarder un objet",
+  "name": "S'orienter vers un objet",
   "icon": "@",
   "color": "#C9A400",
-  "description": "Tourne les yeux vers l'objet visible le plus proche (nourriture, danger ou objet neutre), sans changer de chemin. Un objet regardé de près devient familier, ce qui éteint peu à peu la curiosité qu'il suscite.",
+  "description": "Tourne le corps vers l'objet visible le plus proche (nourriture, danger ou objet neutre). Un objet vu de près, face à la créature, devient familier, ce qui éteint peu à peu la curiosité qu'il suscite.",
   "nodes": [
     {
       "id": "vue",
@@ -14,10 +14,10 @@
       "y": 0
     },
     {
-      "id": "angle",
+      "id": "cible",
       "type": "sense",
-      "label": "Direction objet",
-      "signal": "vision.objet.angle",
+      "label": "Objet",
+      "signal": "vision.objet.cible",
       "x": 0,
       "y": 110
     },
@@ -35,17 +35,17 @@
       ]
     },
     {
-      "id": "look",
-      "type": "look",
-      "label": "Regarder vers",
+      "id": "orienter",
+      "type": "orient",
+      "label": "S'orienter vers",
       "x": 440,
       "y": 40
     },
     {
-      "id": "out_direction",
+      "id": "out_objet",
       "type": "port_out",
-      "label": "Direction de l'objet",
-      "portType": "dir",
+      "label": "Objet",
+      "portType": "cible",
       "x": 440,
       "y": 170
     }
@@ -58,22 +58,22 @@
     },
     {
       "from": "interet",
-      "to": "look",
+      "to": "orienter",
       "toPort": "activation"
     },
     {
-      "from": "angle",
-      "to": "look",
-      "toPort": "angle"
+      "from": "cible",
+      "to": "orienter",
+      "toPort": "cible"
     },
     {
-      "from": "angle",
-      "to": "out_direction",
+      "from": "cible",
+      "to": "out_objet",
       "toPort": "valeur"
     },
     {
       "from": "interet",
-      "to": "out_direction",
+      "to": "out_objet",
       "toPort": "intensite"
     }
   ],

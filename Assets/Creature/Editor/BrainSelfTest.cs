@@ -41,6 +41,7 @@ namespace Creature.EditorTools
             Try("Prolonger : reste allumé la durée prévue", Sustain);
             Try("Cap de promenade : ligne droite, puis virage", Wander);
             RunInternalStateTests();
+            RunOrganTests();
             string head = $"[Creature] Test du moteur : {passed} réussi(s), {failed} échec(s).";
             if (failed == 0) Debug.Log(head + "\n" + string.Join("\n", report));
             else Debug.LogError(head + "\n" + string.Join("\n", report));
@@ -222,7 +223,7 @@ namespace Creature.EditorTools
         static void MotorWiring()
         {
             var e = Emitter("a", 0.5f, 1f);
-            var data = new BrainData { id = "t", version = BrainMigration.CurrentVersion, behaviors = new[] { new BehaviorRef { behavior = "a", instance = "a" } } };
+            var data = new BrainData { id = "t", version = BrainMigration.CurrentVersion, organs = OrganLibrary.AllPhysicalIds(), behaviors = new[] { new BehaviorRef { behavior = "a", instance = "a" } } };
             var b = new BrainRuntime(data, id => id == "a" ? e : null, 1);
             Steps(b, 2);
             Check(b.Proposals.Count == 0 && !b.Commands["move"].Active, "action non câblée transmise");
@@ -332,7 +333,7 @@ namespace Creature.EditorTools
             foreach (var bd in lib.Behaviors)
             {
                 if (!lib.IsBuiltin(bd.id)) continue;
-                var data = new BrainData { id = "banque", version = BrainMigration.CurrentVersion,
+                var data = new BrainData { id = "banque", version = BrainMigration.CurrentVersion, organs = OrganLibrary.AllPhysicalIds(),
                     behaviors = new[] { new BehaviorRef { behavior = bd.id, instance = bd.id } } };
                 BrainMigration.AddMotorLinks(data, bd.id, bd);
                 var b = new BrainRuntime(data, lib.GetBehavior, 1);

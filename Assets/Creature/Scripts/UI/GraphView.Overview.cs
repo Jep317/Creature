@@ -34,6 +34,8 @@ namespace Creature.UI
         static readonly Color CEmotion = new Color(0.86f, 0.48f, 0.78f);
         static readonly Color CResolver = new Color(0.55f, 0.64f, 0.86f);
         static readonly Color CPerception = new Color(0.42f, 0.47f, 0.54f);
+        static readonly Color COrganSense = new Color(0.36f, 0.62f, 0.78f);
+        static readonly Color COrganAction = new Color(0.45f, 0.72f, 0.42f);
         static readonly Color COk = new Color(0.30f, 0.85f, 0.50f);
         static readonly Color CBlock = new Color(0.12f, 0.13f, 0.17f, 0.98f);
 
@@ -112,11 +114,12 @@ namespace Creature.UI
 
         sealed class OvBlock
         {
-            public string Id;           // instance, "perception" ou "motor"
+            public string Id;           // instance, ou "organe.xxx" pour un organe
+            public OrganDef Organ;      // bloc d'organe (sens ou action)
             public BehaviorRuntime B;
             public StateRuntime S;      // bloc d'état interne
             public ResolverRuntime R;   // sélecteur / combinateur
-            public bool Inner => B != null || S != null || R != null;   // bloc du cerveau (pas perceptions / couche motrice)
+            public bool Inner => B != null || S != null || R != null;   // bloc du cerveau (pas un organe)
             public VisualElement Box;
             public Vector2 Pos;
             public readonly List<OvRow> Rows = new List<OvRow>();
@@ -242,22 +245,41 @@ namespace Creature.UI
             cableLayer.generateVisualContent += DrawCables;
             wireLayer.Add(cableLayer);
 
-            // Blocs : perceptions, comportements, couche motrice
+            // Blocs : organes des sens, comportements, états, sélecteurs, organes d'action
             var signals = new SortedSet<string>(System.StringComparer.Ordinal);
             foreach (var b in brain.Behaviors)
                 foreach (var n in b.Nodes)
                     if (n.Def.Type == "sense" && !string.IsNullOrEmpty(n.Data.signal)) signals.Add(n.Data.signal);
             foreach (var l in brain.Links) if (l.IsPerception) signals.Add(l.Data.sourceNode);
-            // Perceptions (monde + corps en mouvement) et sensations internes (interne.*) : deux blocs,
-            // les mêmes signaux pour le moteur.
-            var perception = new OvBlock { Id = BrainRuntime.PerceptionId };
-            var inner = new OvBlock { Id = InternalId };
-            var outer = new List<string>(); var inside = new List<string>();
-            foreach (var s in signals) (s.StartsWith("interne.") ? inside : outer).Add(s);
-            FillSignalRows(perception, brain, outer);
-            FillSignalRows(inner, brain, inside);
-            AddOvBlock(perception);
-            if (inner.Rows.Count > 0) AddOvBlock(inner);
+            var organSignals = new Dictionary<string, List<string>>();
+            foreach (var sg in signals)
+            {
+                var org = OrganLibrary.OfSignal(sg);
+                if (org == null || org.IsSensation) continue;   // sensation : lue sur son bloc d'état
+                if (!organSignals.TryGetValue(org.Id, out var list)) organSignals[org.Id] = list = new List<string>();
+                list.Add(sg);
+            }
+            var actionOrgans = new List<OvBlock>();
+            foreach (var org in OrganLibrary.Physical)
+            {
+                if (!OrganLibrary.Has(sim.BrainData, org.Id)) continue;
+                var ob = new OvBlock { Id = org.BlockId, Organ = org };
+                organSignals.TryGetValue(org.Id, out var used);
+                if (org.Family == OrganFamily.Action)
+                {
+                    foreach (var chName in org.Channels)
+                    {
+                        var ch = ChannelDef.Get(chName);
+                        ob.Rows.Add(new OvRow { Key = ch.Name, Label = ch.Label, IsInput = true, Type = "cmd:" + ch.Name, H = MotorRowH });
+                    }
+                    if (used != null) FillSignalRows(ob, brain, used);
+                    actionOrgans.Add(ob);
+                    continue;
+                }
+                if (used != null) FillSignalRows(ob, brain, used);
+                else ob.Rows.Add(new OvRow { Key = "@info:vide", Label = "aucune lecture", IsInfo = true });
+                AddOvBlock(ob);
+            }
 
             foreach (var b in brain.Behaviors)
             {
@@ -309,9 +331,7 @@ namespace Creature.UI
                 AddOvBlock(ob);
             }
 
-            var motor = new OvBlock { Id = BrainRuntime.MotorId };
-            foreach (var ch in ChannelDef.All) motor.Rows.Add(new OvRow { Key = ch.Name, Label = ch.Label, IsInput = true, Type = "cmd:" + ch.Name, H = MotorRowH });
-            AddOvBlock(motor);
+            foreach (var ob in actionOrgans) AddOvBlock(ob);
 
             PlaceBlocks();
             foreach (var ob in ovBlocks) BuildBlockElement(ob);
@@ -328,7 +348,9 @@ namespace Creature.UI
                 foreach (var n in b.Nodes)
                 {
                     if (n.Def.Type != "sense" || string.IsNullOrEmpty(n.Data.signal)) continue;
-                    ovCables.Add(new OvCable { Kind = "perception", From = SignalBlock(n.Data.signal), FromKey = n.Data.signal, To = ovById[b.Instance], ToKey = n.Id, SenseNode = n, Signal = n.Data.signal });
+                    var from = SignalBlock(n.Data.signal);
+                    if (from == null) continue;   // organe absent : la lecture donne 0 (ligne grisée dans le bloc)
+                    ovCables.Add(new OvCable { Kind = "perception", From = from, FromKey = SignalKey(from, n.Data.signal), To = ovById[b.Instance], ToKey = n.Id, SenseNode = n, Signal = n.Data.signal });
                 }
             }
             foreach (var c in ovCables) BuildCableDecor(c);
@@ -338,8 +360,28 @@ namespace Creature.UI
             updaters.Add(UpdateOverview);
         }
 
-        OvBlock SignalBlock(string signal) =>
-            signal != null && signal.StartsWith("interne.") && ovById.TryGetValue(InternalId, out var ib) ? ib : ovById[BrainRuntime.PerceptionId];
+        /// <summary>Bloc qui publie ce signal : l'organe (Vue, Toucher, Se déplacer...) ou le bloc de la sensation. null : organe absent.</summary>
+        OvBlock SignalBlock(string signal)
+        {
+            var org = OrganLibrary.OfSignal(signal);
+            if (org == null) return null;
+            if (org.IsSensation)
+            {
+                foreach (var ob in ovBlocks) if (ob.S != null && ob.S.BoundToBody && ob.S.Data.kind == org.StateKind) return ob;
+                return null;
+            }
+            return ovById.TryGetValue(org.BlockId, out var b) ? b : null;
+        }
+
+        /// <summary>Ligne du bloc qui publie le signal (une sensation le publie sur sa sortie Valeur).</summary>
+        static string SignalKey(OvBlock ob, string signal) => ob.S != null ? StateRuntime.ValueOut : signal;
+
+        /// <summary>Bloc d'organe qui exécute ce canal (null : organe absent).</summary>
+        OvBlock ChannelBlock(string channel)
+        {
+            var org = OrganLibrary.OfChannel(channel);
+            return org != null && ovById.TryGetValue(org.BlockId, out var b) ? b : null;
+        }
 
         void AddOvBlock(OvBlock ob)
         {
@@ -367,16 +409,15 @@ namespace Creature.UI
             }
             float maxRight = 0f, maxBottom = 0f;
             foreach (var ob in behaviors) { maxRight = Mathf.Max(maxRight, ob.Pos.x + BW); maxBottom = Mathf.Max(maxBottom, ob.Pos.y + ob.H); }
-            var p = ovById[BrainRuntime.PerceptionId];
-            var sp = GraphEditing.FindLayout(data, p.Id);
-            p.Pos = sp != null ? new Vector2(sp.x, sp.y) : new Vector2(24f, 64f);
-            // états internes : sous les perceptions ; sélecteurs / combinateurs : entre comportements et couche motrice
-            float sy = p.Pos.y + p.H + 64f, ry = 48f;
-            if (ovById.TryGetValue(InternalId, out var ib))
+            // organes des sens à gauche, puis les sensations et autres états internes en dessous
+            float sy = 64f, ry = 48f;
+            foreach (var ob in ovBlocks)
             {
-                var si = GraphEditing.FindLayout(data, InternalId);
-                ib.Pos = si != null ? new Vector2(si.x, si.y) : new Vector2(24f, sy);
-                if (si == null) sy += Snap(ib.H + 48f);
+                if (ob.Organ == null || ob.Organ.Family != OrganFamily.Sense) continue;
+                var saved = GraphEditing.FindLayout(data, ob.Id);
+                if (saved != null) { ob.Pos = new Vector2(saved.x, saved.y); continue; }
+                ob.Pos = new Vector2(24f, sy);
+                sy += Snap(ob.H + 48f);
             }
             float rx = Snap(Mathf.Max(maxRight, 832f) + 96f);
             bool anyResolver = false;
@@ -389,9 +430,16 @@ namespace Creature.UI
                 if (ob.S != null) { ob.Pos = new Vector2(24f, sy); sy += Snap(ob.H + 40f); }
                 else { ob.Pos = new Vector2(rx, ry); ry += Snap(ob.H + 48f); }
             }
-            var m = ovById[BrainRuntime.MotorId];
-            var sm = GraphEditing.FindLayout(data, m.Id);
-            m.Pos = sm != null ? new Vector2(sm.x, sm.y) : new Vector2(Snap(Mathf.Max(maxRight, 832f) + 128f + (anyResolver ? BW + 96f : 0f)), 160f);
+            // organes d'action à droite
+            float ax = Snap(Mathf.Max(maxRight, 832f) + 128f + (anyResolver ? BW + 96f : 0f)), ay = 64f;
+            foreach (var ob in ovBlocks)
+            {
+                if (ob.Organ == null || ob.Organ.Family != OrganFamily.Action) continue;
+                var saved = GraphEditing.FindLayout(data, ob.Id);
+                if (saved != null) { ob.Pos = new Vector2(saved.x, saved.y); continue; }
+                ob.Pos = new Vector2(ax, ay);
+                ay += Snap(ob.H + 48f);
+            }
             foreach (var ob in ovBlocks) ob.Pos = new Vector2(Snap(ob.Pos.x), Snap(ob.Pos.y));
             UpdateCanvasExtent();
         }
@@ -464,15 +512,17 @@ namespace Creature.UI
             var group = ob.B != null ? GroupOf(ob.Id) : null;
             var gcol = ob.B != null ? GroupColor(group)
                 : ob.S != null ? (ob.S.Def != null && ob.S.Def.Family == StateFamily.Sensation ? CSensation : CEmotion)
-                : ob.R != null ? CResolver : new Color(0.55f, 0.58f, 0.65f);
+                : ob.R != null ? CResolver
+                : ob.Organ != null && ob.Organ.Family == OrganFamily.Action ? COrganAction : COrganSense;
             var head = Abs(box, 0f, 0f, BW - 2f, BHead - 2f);
             head.style.backgroundColor = new Color(gcol.r * 0.28f, gcol.g * 0.28f, gcol.b * 0.28f, 1f);
             head.style.borderTopLeftRadius = head.style.borderTopRightRadius = 6;
-            string title = ob.Inner ? sim.Brain.BlockName(ob.Id) : ob.Id == BrainRuntime.MotorId ? "Couche motrice" : ob.Id == InternalId ? "Sensations internes" : "Perceptions";
+            string title = ob.Inner ? sim.Brain.BlockName(ob.Id) : ob.Organ != null ? ob.Organ.Label : sim.Brain.BlockName(ob.Id);
             string sub = ob.B != null ? (group != null ? group.name : "Sans catégorie")
                 : ob.S != null ? (ob.S.Def != null ? StateLibrary.FamilyLabel(ob.S.Def.Family) : "État interne") + (ob.S.BoundToBody ? " · corps" : "")
                 : ob.R != null ? ResolverModes.Label(ob.R.Data.kind, ob.R.Data.mode)
-                : ob.Id == BrainRuntime.MotorId ? "commandes → corps, canal par canal" : ob.Id == InternalId ? "état du corps → signaux" : "monde et corps → signaux";
+                : ob.Organ != null ? (ob.Organ.Family == OrganFamily.Sense ? "sens" : "action") + (ob.Organ.Part != null ? " · " + ob.Organ.Part : "")
+                : "";
             AbsText(box, title, 16f, 3f, BW - 24f, 16f, 12, true, HudView.TextColor);
             var subL = AbsText(box, sub, 16f, 20f, ob.B != null ? 110f : 130f, 14f, 10, false, ob.Inner ? gcol : HudView.DimText);
             subL.style.color = ob.Inner ? Color.Lerp(gcol, Color.white, 0.35f) : HudView.DimText;
@@ -512,8 +562,12 @@ namespace Creature.UI
                     line.style.backgroundColor = new Color(0.26f, 0.28f, 0.33f);
                     continue;
                 }
-                if (IsSignalBlock(ob.Id)) { BuildSignalRow(ob, r, cy, o); continue; }
-                if (ob.Id == BrainRuntime.MotorId) { BuildMotorRow(ob, r, cy, o); continue; }
+                if (ob.Organ != null && r.IsInfo)
+                {
+                    r.Text = AbsText(box, r.Label, 14f, cy - 7f, BW - 28f, 14f, 10, false, HudView.DimText);
+                    continue;
+                }
+                if (ob.Organ != null) { if (r.IsInput) BuildMotorRow(ob, r, cy, o); else BuildSignalRow(ob, r, cy, o); continue; }
                 if (r.IsSensor)
                 {
                     int count = 0;
@@ -811,12 +865,13 @@ namespace Creature.UI
         static GraphEditing.Endpoint EndpointOf(Sock s)
         {
             string node = s.Node == BrainRuntime.ActivationNode && s.IsOutput ? "" : s.Node;
-            return new GraphEditing.Endpoint(IsSignalBlock(s.Block.Id) ? BrainRuntime.PerceptionId : s.Block.Id, node);
+            if (s.Block.Organ != null) return new GraphEditing.Endpoint(s.IsOutput ? BrainRuntime.PerceptionId : BrainRuntime.MotorId, node);
+            return new GraphEditing.Endpoint(s.Block.Id, node);
         }
 
         string CheckTarget(Sock from, Sock to)
         {
-            if (IsSignalBlock(to.Block.Id)) return "Les perceptions ne reçoivent pas de câble.";
+            if (to.Block.Organ != null && to.Kind != GraphEditing.TargetKind.Motor) return "Un sens ne reçoit pas de câble : il perçoit.";
             return GraphEditing.CanConnect(sim.Brain, EndpointOf(from), EndpointOf(to), to.Kind);
         }
 
@@ -838,7 +893,7 @@ namespace Creature.UI
 
         string EndpointName(OvBlock ob, string key)
         {
-            string bn = ob.Id == InternalId ? "Sensations internes" : sim.Brain.BlockName(ob.Id);
+            string bn = sim.Brain.BlockName(ob.Id);
             if (string.IsNullOrEmpty(key)) return bn;
             int i = ob.IndexOf(key);
             return bn + " · " + (i >= 0 ? ob.Rows[i].Label : key);
@@ -874,7 +929,12 @@ namespace Creature.UI
             var d = l.Data;
             var c = new OvCable { L = l, Kind = KindOf(l) };
             // source
-            if (l.IsPerception) { c.From = SignalBlock(d.sourceNode); c.FromKey = d.sourceNode; }
+            if (l.IsPerception)
+            {
+                c.From = SignalBlock(d.sourceNode);
+                if (c.From == null) return null;
+                c.FromKey = SignalKey(c.From, d.sourceNode);
+            }
             else
             {
                 if (!ovById.TryGetValue(d.source ?? "", out c.From)) return null;
@@ -888,7 +948,7 @@ namespace Creature.UI
                 if (c.From.IndexOf(c.FromKey) < 0) return null;
             }
             // cible
-            if (l.IsMotor) { c.To = ovById[BrainRuntime.MotorId]; c.ToKey = d.targetPort; if (c.To.IndexOf(c.ToKey) < 0) return null; return c; }
+            if (l.IsMotor) { c.To = ChannelBlock(d.targetPort); c.ToKey = d.targetPort; if (c.To == null || c.To.IndexOf(c.ToKey) < 0) return null; return c; }
             if (!ovById.TryGetValue(d.target ?? "", out c.To)) return null;
             if (l.TargetResolver != null)
             {
@@ -1076,32 +1136,36 @@ namespace Creature.UI
             {
                 var n = l.SourceNode;
                 var v = n.ActionValues;
-                switch (n.Def.Channel)
-                {
-                    case "move": return v.Length > 1 ? "v" + F(v[1]) + " " + Deg(v[0]) : F(n.RawActivation);
-                    case "look": return v.Length > 0 ? Deg(v[0]) : F(n.RawActivation);
-                    case "turn": return v.Length > 0 ? F(v[0]) + " rad/s" : F(n.RawActivation);
-                }
-                return F(n.RawActivation);
+                return ActionText(n);
             }
             string t = RowType(c.From, c.FromKey);
-            return t == "dir" ? Deg(l.SourceValue) : F(l.SourceValue);
+            return Fmt(t, l.SourceValue);
         }
 
         static string Deg(float rad) => Mathf.RoundToInt(rad * Mathf.Rad2Deg) + "°";
 
         /// <summary>Texte court d'une proposition (valeurs selon le canal).</summary>
-        static string ProposalText(Proposal p)
+        string ProposalText(Proposal p) => ChannelText(p.Channel, p.Values, p.Target, p.Weight);
+
+        /// <summary>Texte court d'une commande : allure et cible pour le déplacement, sens pour l'orientation.</summary>
+        string ChannelText(string channel, float[] v, float target, float strength)
         {
-            var v = p.Values ?? new float[0];
-            switch (p.Channel)
+            v = v ?? new float[0];
+            switch (channel)
             {
-                case "move": return v.Length > 1 ? "v" + F(v[1]) + " " + Deg(v[0]) : F(p.Weight);
-                case "look": return v.Length > 0 ? Deg(v[0]) : F(p.Weight);
-                case "turn": return v.Length > 0 ? F(v[0]) : F(p.Weight);
+                case "move":
+                    if (v.Length < 2) return F(strength);
+                    string gait = v[1] < 0.01f ? "arrêt" : Gaits.Label(Gaits.Of(v[1]));
+                    return target != 0f ? gait + " → " + TargetName(target) : gait + " " + Deg(v[0]);
+                case "turn": return v.Length > 0 ? (target != 0f ? "vers " + TargetName(target) : (v[0] >= 0f ? "↻ " : "↺ ") + F(Mathf.Abs(v[0]))) : F(strength);
+                case "look": return v.Length > 0 ? Deg(v[0]) : F(strength);
+                case "eat": return strength >= 0.5f ? "manger" : "faible";
+                case "sleep": return strength >= 0.5f ? "dormir" : "faible";
             }
-            return F(p.Weight);
+            return F(strength);
         }
+
+        string TargetName(float h) => sim.Targets != null ? sim.Targets.Describe(h) : (h > 0f ? "objet" : h < 0f ? "lieu" : "aucune");
 
         (string text, Color color) StateOf(BehaviorRuntime b)
         {
@@ -1139,8 +1203,7 @@ namespace Creature.UI
                 foreach (var r in ob.Rows)
                 {
                     if (r.IsSection || r.IsSensor) continue;
-                    if (IsSignalBlock(ob.Id)) { if (r.Value != null) UpdateSignalRow(r); continue; }
-                    if (ob.Id == BrainRuntime.MotorId) { if (r.Value != null) UpdateMotorRow(r); continue; }
+                    if (ob.Organ != null) { if (r.Value != null && !r.IsInfo) { if (r.IsInput) UpdateMotorRow(r); else UpdateSignalRow(r); } continue; }
                     if (r.Value == null) continue;
                     var band = Color.clear;
                     string v = "";
@@ -1173,7 +1236,7 @@ namespace Creature.UI
                     else if (ob.Id == BrainRuntime.PerceptionId)
                     {
                         float x = sim.Board.Get(r.Key);
-                        v = r.Type == "dir" ? Deg(x) : F(x);
+                        v = Fmt(r.Type, x);
                         r.Text.text = ShortSignal(r.Key);
                         r.Text.tooltip = r.Key;
                     }
@@ -1249,31 +1312,11 @@ namespace Creature.UI
             return s.Length <= 20 ? s : "…" + s.Substring(s.Length - 19);
         }
 
-        static string Fmt(string type, float v) => type == "dir" ? Deg(v) : F(v);
+        string Fmt(string type, float v) => type == "dir" ? Deg(v) : type == "cible" ? (v == 0f ? "—" : "◎ " + TargetName(v)) : F(v);
 
-        static string ActionText(NodeRuntime n)
-        {
-            var v = n.ActionValues;
-            switch (n.Def.Channel)
-            {
-                case "move": return v.Length > 1 ? "v" + F(v[1]) + " " + Deg(v[0]) : F(n.RawActivation);
-                case "look": return v.Length > 0 ? Deg(v[0]) : F(n.RawActivation);
-                case "turn": return v.Length > 0 ? F(v[0]) : F(n.RawActivation);
-            }
-            return F(n.RawActivation);
-        }
+        string ActionText(NodeRuntime n) => ChannelText(n.Def.Channel, n.ActionValues, n.ActionTarget, n.RawActivation);
 
-        static string ShortCommand(string channel, ChannelCommand c)
-        {
-            switch (channel)
-            {
-                case "move": return c.Values[1] < 0.01f ? "arrêt" : "v" + F(c.Values[1]) + " " + Deg(c.Values[0]);
-                case "look": return Deg(c.Values[0]);
-                case "turn": return F(c.Values[0]);
-                case "eat": return c.Strength >= 0.5f ? "oui" : "faible";
-            }
-            return "";
-        }
+        string ShortCommand(string channel, ChannelCommand c) => ChannelText(channel, c.Values, c.Target, c.Strength);
 
         // ---------- Zones des catégories ----------
 

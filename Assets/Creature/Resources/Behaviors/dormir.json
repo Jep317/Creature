@@ -1,0 +1,80 @@
+{
+  "id": "dormir",
+  "name": "Dormir",
+  "icon": "Z",
+  "color": "#3B4A8C",
+  "description": "Quand la fatigue est forte, la créature se couche et dort : aveugle et immobile, sa vigueur remonte vite. Elle se réveille reposée ; un sommeil mené jusqu'au bout efface un épuisement passé (sinon, un second effondrement est mortel).",
+  "nodes": [
+    {
+      "id": "fatigue",
+      "type": "sense",
+      "label": "Fatigue",
+      "signal": "interne.fatigue",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "sommeil",
+      "type": "threshold",
+      "label": "Besoin de dormir ?",
+      "x": 220,
+      "y": 0,
+      "parameters": [
+        {
+          "key": "threshold",
+          "value": 0.75
+        },
+        {
+          "key": "hysteresis",
+          "value": 0.74
+        }
+      ]
+    },
+    {
+      "id": "dormir",
+      "type": "sleep",
+      "label": "Dormir",
+      "x": 440,
+      "y": 0
+    },
+    {
+      "id": "out_dort",
+      "type": "port_out",
+      "label": "Endormie",
+      "portType": "act",
+      "x": 440,
+      "y": 130
+    }
+  ],
+  "wires": [
+    {
+      "from": "fatigue",
+      "to": "sommeil",
+      "toPort": "in"
+    },
+    {
+      "from": "sommeil",
+      "to": "dormir",
+      "toPort": "activation"
+    },
+    {
+      "from": "sommeil",
+      "to": "out_dort",
+      "toPort": "valeur"
+    },
+    {
+      "from": "sommeil",
+      "to": "out_dort",
+      "toPort": "intensite"
+    }
+  ],
+  "exposed": [
+    {
+      "label": "Fatigue qui endort",
+      "node": "sommeil",
+      "key": "threshold",
+      "min": 0,
+      "max": 1
+    }
+  ]
+}
